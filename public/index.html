@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Word2Video AI</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">▶</span><span>Word2Video <b>AI</b></span></div>
+    <div class="nav-label">WORKSPACE</div>
+    <button class="nav active" data-view="create">✦ <span>Create video</span></button>
+    <button class="nav" data-view="projects">▣ <span>My projects</span></button>
+    <div class="sidebar-bottom"><div class="avatar">W</div><div><b>Creator workspace</b><small>MVP · Local projects</small></div></div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar"><div class="crumb">Workspace <span>/</span> <b id="crumb-current">Create video</b></div><div class="top-right"><span class="status-dot"></span> All changes saved</div></header>
+    <section id="create-view" class="view">
+      <div class="hero">
+        <div class="eyebrow">YOUR STORY, IN MOTION</div>
+        <h1>Turn words into <span>video.</span></h1>
+        <p>Start with an idea or a complete script. Word2Video helps you shape it into a scene-by-scene video project.</p>
+      </div>
+      <div class="workspace-grid">
+        <section class="panel input-panel">
+          <div class="panel-heading"><div><h2>Create a new video</h2><p>Choose how you want to begin.</p></div><span class="spark">✦</span></div>
+          <div class="mode-tabs">
+            <button class="mode-tab selected" data-mode="prompt">✧ <b>Text prompt</b><small>Start with an idea</small></button>
+            <button class="mode-tab" data-mode="script">▤ <b>Full script</b><small>Use your own words</small></button>
+          </div>
+          <label for="video-title">Project name <span>Optional</span></label>
+          <input id="video-title" placeholder="e.g. A Greener Tomorrow">
+          <label for="video-input" id="input-label">Describe the video you want to create</label>
+          <textarea id="video-input" rows="8" placeholder="A hopeful short film about a young person planting trees in a Nigerian community..."></textarea>
+          <div class="input-footer"><span id="char-count">0 characters</span><span>Up to 20 starter scenes</span></div>
+          <button class="primary" id="create-btn"><span>✦</span> Create storyboard <span class="arrow">→</span></button>
+          <p class="note">This MVP creates an editable storyboard. AI footage and video export are coming in the next build.</p>
+        </section>
+        <section class="panel preview-panel">
+          <div class="panel-heading"><div><h2>Storyboard preview</h2><p>Your scenes will appear here.</p></div><span class="preview-tag">PREVIEW</span></div>
+          <div id="empty-preview" class="empty-preview"><div class="play-orb">▶</div><h3>Your video starts here</h3><p>Enter a prompt or script, then create your storyboard to see your scenes.</p><div class="preview-lines"><i></i><i></i><i></i></div></div>
+          <div id="storyboard" class="storyboard hidden"></div>
+        </section>
+      </div>
+    </section>
+
+    <section id="projects-view" class="view hidden">
+      <div class="hero compact"><div class="eyebrow">YOUR CREATIVE LIBRARY</div><h1>My <span>projects.</span></h1><p>Pick up where you left off.</p></div>
+      <div id="projects-list" class="project-list"></div>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
