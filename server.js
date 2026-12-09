@@ -159,17 +159,42 @@ app.post("/api/projects", async (req, res) => {
     return res.status(400).json({ error: "Please enter a prompt or script." });
   }
   try {
+    let scenes;
+    let projectTitle = (title || input.trim().slice(0, 54) || "Untitled project").trim();
+
+    // Use AI agent if OpenAI key is available
+    if (process.env.OPENAI_API_KEY) {
+      try {
+        const { createVideoPlan } = await import("./agent.mjs");
+        const plan = await createVideoPlan(input.trim());
+        projectTitle = title || plan.title || projectTitle;
+        scenes = plan.scenes.map((s, i) => ({
+          id:        `${Date.now()}-${i}`,
+          title:     s.title || "",
+          narration: s.narration,
+          visual:    s.visual,
+          duration:  Math.max(2, Math.min(15, s.duration || 5)),
+        }));
+      } catch (agentErr) {
+        console.warn("AI agent failed, falling back to basic split:", agentErr.message);
+        scenes = splitIntoScenes(input, mode);
+      }
+    } else {
+      scenes = splitIntoScenes(input, mode);
+    }
+
     const project = await Project.create({
       id:        `project-${Date.now()}`,
-      title:     (title || input.trim().slice(0, 54) || "Untitled project").trim(),
+      title:     projectTitle,
       mode,
       input:     input.trim(),
-      scenes:    splitIntoScenes(input, mode),
+      scenes,
       createdAt: new Date().toISOString(),
       status:    "storyboard",
     });
     res.status(201).json(project);
-  } catch {
+  } catch (err) {
+    console.error("Failed to create project:", err);
     res.status(500).json({ error: "Failed to create project." });
   }
 });
@@ -352,9 +377,14 @@ app.post("/api/projects/:id/scenes/:sceneId/generate-video", async (req, res) =>
 // POST render full project video with FFmpeg
 app.post("/api/projects/:id/render", async (req, res) => {
   let jobDir;
+
   try {
     const project = await Project.findOne({ id: req.params.id }).lean();
-    if (!project) return res.status(404).json({ error: "Project not found." });
+
+    if (!project) {
+      return res.status(404).json({ error: "Project not found." });
+    }
+
     if (!Array.isArray(project.scenes) || project.scenes.length === 0) {
       return res.status(400).json({ error: "This project has no scenes to render." });
     }
@@ -363,55 +393,149 @@ app.post("/api/projects/:id/render", async (req, res) => {
     fs.mkdirSync(jobDir, { recursive: true });
 
     const clipPaths = [];
+
     const fontPath = process.platform === "win32"
       ? "C\\:/Windows/Fonts/arial.ttf"
       : "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
 
+    const backgrounds = [
+      "0x172033",
+      "0x20354A",
+      "0x263449",
+      "0x183B3B",
+      "0x302B45",
+      "0x243B55"
+    ];
+
+    // Prepare text for display in the video.
+    function wrapText(value, maxLength = 55) {
+      const words = String(value || "").split(/\s+/);
+      const lines = [];
+      let line = "";
+
+      for (const word of words) {
+        if (!word) continue;
+
+        if (line && (line.length + word.length + 1) > maxLength) {
+          lines.push(line);
+          line = word;
+        } else {
+          line += (line ? " " : "") + word;
+        }
+      }
+
+      if (line) lines.push(line);
+
+      return lines.join("\n");
+    }
+
+    // Make file paths safe for FFmpeg filter arguments.
+    function escapeFilterPath(filePath) {
+      return filePath
+        .replace(/\\/g, "/")
+        .replace(/^([A-Za-z]):/, "$1\\:");
+    }
+
     for (let i = 0; i < project.scenes.length; i++) {
-      const scene    = project.scenes[i];
-      const duration = Math.max(2, Math.min(15, Number(scene.duration) || 5));
+      const scene = project.scenes[i];
+
+      const duration = Math.max(
+        2,
+        Math.min(15, Number(scene.duration) || 5)
+      );
+
       const clipPath = path.join(jobDir, `scene-${i + 1}.mp4`);
 
-      const narrationText = ffEscape(scene.narration || "");
+      const title = wrapText(scene.title || `Scene ${i + 1}`, 35);
+      const narration = wrapText(
+        scene.narration || scene.visual || "",
+        55
+      );
 
-      // Prefer AI-generated scene video > still image > color background
+      // Save text in files to avoid FFmpeg special-character problems.
+      const titleFile = path.join(jobDir, `title-${i + 1}.txt`);
+      const narrationFile = path.join(jobDir, `narration-${i + 1}.txt`);
+
+      fs.writeFileSync(titleFile, title, "utf8");
+      fs.writeFileSync(narrationFile, narration, "utf8");
+
+      const titleFilePath = escapeFilterPath(titleFile);
+      const narrationFilePath = escapeFilterPath(narrationFile);
+
+      // Check whether this scene already has a generated video or image.
       const sceneVideoPath = scene.videoUrl
         ? path.join(SCENE_VIDEO_DIR, path.basename(scene.videoUrl))
         : null;
-      const hasSceneVideo = sceneVideoPath && fs.existsSync(sceneVideoPath);
+
+      const hasSceneVideo =
+        sceneVideoPath && fs.existsSync(sceneVideoPath);
 
       const imagePath = scene.imageUrl
         ? path.join(IMAGE_DIR, path.basename(scene.imageUrl))
         : null;
+
       const hasImage = imagePath && fs.existsSync(imagePath);
 
       const ffmpegArgs = ["-y"];
 
       if (hasSceneVideo) {
-        // Use the AI-generated video clip as the base
         ffmpegArgs.push("-i", sceneVideoPath);
       } else if (hasImage) {
-        // Loop the still image for the scene duration
-        ffmpegArgs.push("-loop", "1", "-framerate", "25", "-i", imagePath);
+        ffmpegArgs.push(
+          "-loop", "1",
+          "-framerate", "25",
+          "-i", imagePath
+        );
       } else {
-        // Fallback: solid color background
-        ffmpegArgs.push("-f", "lavfi", "-i", `color=c=0x172033:s=1280x720:r=25`);
+        const background = backgrounds[i % backgrounds.length];
+
+        ffmpegArgs.push(
+          "-f", "lavfi",
+          "-i",
+          `color=c=${background}:s=1280x720:r=25:d=${duration}`
+        );
       }
 
-      // Build video filter: scale to 1280x720, then overlay narration text
-      let vf = hasSceneVideo
-        ? "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,format=yuv420p"
-        : hasImage
-          ? "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,format=yuv420p"
-          : "format=yuv420p";
+      // Prepare the video background.
+      let vf =
+        "scale=1280:720:force_original_aspect_ratio=increase," +
+        "crop=1280:720,setsar=1";
 
-      if (narrationText) {
-        vf += `,drawtext=fontfile='${fontPath}':text='${narrationText}':fontcolor=white:fontsize=28:x=(w-text_w)/2:y=h-80:box=1:boxcolor=black@0.6:boxborderw=10`;
+      // Add a subtle moving panel for a simple animated effect.
+      vf +=
+        ",drawbox=x='mod(t*70,1480)-200':y=0:w=200:h=720:" +
+        "color=white@0.06:t=fill";
+
+      // Display the scene title.
+      vf +=
+        `,drawtext=fontfile='${fontPath}':` +
+        `textfile='${titleFilePath}':` +
+        "expansion=none:" +
+        "fontcolor=white:fontsize=48:" +
+        "x=(w-text_w)/2:y=145:" +
+        "box=1:boxcolor=black@0.35:boxborderw=18";
+
+      // Display the narration.
+      if (narration.trim()) {
+        vf +=
+          `,drawtext=fontfile='${fontPath}':` +
+          `textfile='${narrationFilePath}':` +
+          "expansion=none:" +
+          "fontcolor=white:fontsize=28:" +
+          "line_spacing=12:" +
+          "x=(w-text_w)/2:y=h-text_h-100:" +
+          "box=1:boxcolor=black@0.65:boxborderw=14";
       }
+
+      // Fade each scene in and out.
+      vf +=
+        ",fade=t=in:st=0:d=0.5" +
+        `,fade=t=out:st=${Math.max(0, duration - 0.5)}:d=0.5`;
 
       ffmpegArgs.push(
         "-vf", vf,
         "-t", String(duration),
+        "-an",
         "-c:v", "libx264",
         "-preset", "ultrafast",
         "-pix_fmt", "yuv420p",
@@ -419,30 +543,73 @@ app.post("/api/projects/:id/render", async (req, res) => {
         clipPath
       );
 
+      console.log(`Rendering scene ${i + 1} of ${project.scenes.length}`);
+
       await runFFmpeg(ffmpegArgs);
+
       clipPaths.push(clipPath);
     }
 
-    const concatFile    = path.join(jobDir, "clips.txt");
+    // Join all rendered scenes into one video.
+    const concatFile = path.join(jobDir, "clips.txt");
+
     const concatContent = clipPaths
-      .map(clip => `file '${clip.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`)
+      .map(clip =>
+        `file '${clip.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`
+      )
       .join("\n");
+
     fs.writeFileSync(concatFile, concatContent, "utf8");
 
+    // Create the final MP4.
     const outputName = `${crypto.randomUUID()}.mp4`;
     const outputPath = path.join(VIDEO_DIR, outputName);
 
-    await runFFmpeg(["-y", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", outputPath]);
+    await runFFmpeg([
+      "-y",
+      "-f", "concat",
+      "-safe", "0",
+      "-i", concatFile,
+      "-c:v", "libx264",
+      "-preset", "ultrafast",
+      "-pix_fmt", "yuv420p",
+      "-r", "25",
+      "-an",
+      "-movflags", "+faststart",
+      outputPath
+    ]);
 
     const videoUrl = `/videos/${outputName}`;
-    await Project.updateOne({ id: project.id }, { $set: { status: "video-ready", videoUrl } });
 
-    res.json({ success: true, videoUrl });
+    await Project.updateOne(
+      { id: project.id },
+      {
+        $set: {
+          status: "video-ready",
+          videoUrl
+        }
+      }
+    );
+
+    console.log("Video successfully generated:", videoUrl);
+
+    res.json({
+      success: true,
+      videoUrl
+    });
+
   } catch (err) {
     console.error("Video generation failed:", err);
-    res.status(500).json({ error: "Video generation failed.", details: err.message });
+
+    res.status(500).json({
+      error: "Video generation failed.",
+      details: err.message
+    });
+
   } finally {
-    if (jobDir) fs.rmSync(jobDir, { recursive: true, force: true });
+    if (jobDir) {
+      fs.rmSync(jobDir, { recursive: true, force: true });
+    }
   }
 });
 

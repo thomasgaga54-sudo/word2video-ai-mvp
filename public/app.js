@@ -62,7 +62,7 @@ $("#create-btn").addEventListener("click", async () => {
 
   const btn = $("#create-btn");
   btn.disabled = true;
-  btn.textContent = "Creating storyboard...";
+  btn.textContent = "AI is writing your storyboard...";
 
   try {
     const response = await fetch("/api/projects", {
