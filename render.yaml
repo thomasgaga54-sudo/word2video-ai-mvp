@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: word2video-ai
+    runtime: node
+    buildCommand: apt-get update && apt-get install -y ffmpeg fonts-dejavu-core && npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: FAL_KEY
+        sync: false
+      - key: PORT
+        value: 10000
+    disk:
+      name: media
+      mountPath: /app/public
+      sizeGB: 5
