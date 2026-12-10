@@ -1,30 +1,70 @@
 require("dotenv").config();
 
-const express  = require("express");
-const path     = require("path");
-const fs       = require("fs");
-const { spawn } = require("child_process");
-const crypto   = require("crypto");
-const mongoose = require("mongoose");
-const { fal }  = require("@fal-ai/client");
-const multer   = require("multer");
+const express    = require("express");
+const path       = require("path");
+const fs         = require("fs");
+const { spawn }  = require("child_process");
+const crypto     = require("crypto");
+const mongoose   = require("mongoose");
+const { fal }    = require("@fal-ai/client");
+const multer     = require("multer");
 
 const app = express();
 
 fal.config({ credentials: process.env.FAL_KEY });
 
-const PORT          = process.env.PORT || 3001;
-const VIDEO_DIR     = path.join(__dirname, "public", "videos");
+const PORT            = process.env.PORT || 3001;
+const VIDEO_DIR       = path.join(__dirname, "public", "videos");
 const SCENE_VIDEO_DIR = path.join(__dirname, "public", "scene-videos");
-const TEMP_DIR      = process.platform === "win32"
+const IMAGE_DIR       = path.join(__dirname, "public", "images");
+const TEMP_DIR        = process.platform === "win32"
   ? path.join("C:\\w2v_temp")
   : path.join(__dirname, "temp");
-const IMAGE_DIR     = path.join(__dirname, "public", "images");
 
 fs.mkdirSync(VIDEO_DIR,       { recursive: true });
 fs.mkdirSync(SCENE_VIDEO_DIR, { recursive: true });
 fs.mkdirSync(IMAGE_DIR,       { recursive: true });
 fs.mkdirSync(TEMP_DIR,        { recursive: true });
+
+// ── Pixabay ───────────────────────────────────────────────────────────────────
+async function searchPixabayVideo(searchTerm) {
+  if (!process.env.PIXABAY_API_KEY) {
+    throw new Error("Pixabay API key is missing.");
+  }
+
+  const params = new URLSearchParams({
+    key:        process.env.PIXABAY_API_KEY,
+    q:          searchTerm,
+    video_type: "film",
+    per_page:   "10",
+    safesearch: "true",
+  });
+
+  const response = await fetch(`https://pixabay.com/api/videos/?${params.toString()}`);
+
+  if (!response.ok) throw new Error(`Pixabay API error: ${response.status}`);
+
+  const data = await response.json();
+
+  if (!data.hits || data.hits.length === 0) return null;
+
+  const video = data.hits[0].videos;
+  return video.medium?.url || video.small?.url || video.large?.url || null;
+}
+
+async function downloadPixabayVideo(videoUrl, filename) {
+  fs.mkdirSync(SCENE_VIDEO_DIR, { recursive: true });
+
+  const response = await fetch(videoUrl);
+  if (!response.ok) throw new Error(`Video download failed: ${response.status}`);
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.length === 0) throw new Error("Downloaded video is empty.");
+
+  const filePath = path.join(SCENE_VIDEO_DIR, filename);
+  fs.writeFileSync(filePath, buffer);
+  return filePath;
+}
 
 // ── File upload ───────────────────────────────────────────────────────────────
 const storage = multer.diskStorage({
@@ -106,19 +146,30 @@ function splitIntoScenes(text, mode) {
   }));
 }
 
-function ffEscape(str) {
-  return String(str || "")
-    .slice(0, 80)
-    .replace(/\\/g, "\\\\")
-    .replace(/'/g, "\u2019")
-    .replace(/:/g, "\\:")
-    .replace(/\[/g, "\\[")
-    .replace(/\]/g, "\\]")
-    .replace(/,/g, "\\,");
+function wrapText(value, maxLength = 55) {
+  const words = String(value || "").split(/\s+/);
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    if (!word) continue;
+    if (line && (line.length + word.length + 1) > maxLength) {
+      lines.push(line);
+      line = word;
+    } else {
+      line += (line ? " " : "") + word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.join("\n");
+}
+
+function escapeFilterPath(filePath) {
+  return filePath
+    .replace(/\\/g, "/")
+    .replace(/^([A-Za-z]):/, "$1\\:");
 }
 
 function runFFmpeg(args) {
-  // On Render (Linux) ffmpeg is on PATH; on Windows use the local build
   const ffmpegBin = process.platform === "win32"
     ? "C:\\Users\\EJAIRU\\Downloads\\ffmpeg-9.1-full_build\\ffmpeg-9.1-full_build\\bin\\ffmpeg.exe"
     : "ffmpeg";
@@ -142,7 +193,6 @@ app.use(express.static(path.join(__dirname, "public")));
 // ── Routes ────────────────────────────────────────────────────────────────────
 app.get("/api/health", (_req, res) => res.json({ status: "ok", name: "Word2Video AI" }));
 
-// GET all projects
 app.get("/api/projects", async (_req, res) => {
   try {
     const projects = await Project.find().sort({ createdAt: -1 }).lean();
@@ -152,7 +202,6 @@ app.get("/api/projects", async (_req, res) => {
   }
 });
 
-// POST create project
 app.post("/api/projects", async (req, res) => {
   const { title, input, mode = "script" } = req.body || {};
   if (typeof input !== "string" || !input.trim()) {
@@ -162,7 +211,6 @@ app.post("/api/projects", async (req, res) => {
     let scenes;
     let projectTitle = (title || input.trim().slice(0, 54) || "Untitled project").trim();
 
-    // Use AI agent if OpenAI key is available
     if (process.env.OPENAI_API_KEY) {
       try {
         const { createVideoPlan } = await import("./agent.mjs");
@@ -176,7 +224,7 @@ app.post("/api/projects", async (req, res) => {
           duration:  Math.max(2, Math.min(15, s.duration || 5)),
         }));
       } catch (agentErr) {
-        console.warn("AI agent failed, falling back to basic split:", agentErr.message);
+        console.warn("AI agent failed, falling back:", agentErr.message);
         scenes = splitIntoScenes(input, mode);
       }
     } else {
@@ -199,7 +247,6 @@ app.post("/api/projects", async (req, res) => {
   }
 });
 
-// PUT update project
 app.put("/api/projects/:id", async (req, res) => {
   const { title, scenes } = req.body || {};
   const update = {};
@@ -218,7 +265,6 @@ app.put("/api/projects/:id", async (req, res) => {
   }
 });
 
-// DELETE project
 app.delete("/api/projects/:id", async (req, res) => {
   try {
     const result = await Project.deleteOne({ id: req.params.id });
@@ -229,26 +275,16 @@ app.delete("/api/projects/:id", async (req, res) => {
   }
 });
 
-// POST upload scene image
 app.post(
   "/api/projects/:id/scenes/:sceneId/image",
   upload.single("image"),
   async (req, res) => {
     try {
       if (!req.file) return res.status(400).json({ error: "Please select an image." });
-
       const project = await Project.findOne({ id: req.params.id });
-      if (!project) {
-        fs.unlinkSync(req.file.path);
-        return res.status(404).json({ error: "Project not found." });
-      }
-
+      if (!project) { fs.unlinkSync(req.file.path); return res.status(404).json({ error: "Project not found." }); }
       const scene = project.scenes.find(s => s.id === req.params.sceneId);
-      if (!scene) {
-        fs.unlinkSync(req.file.path);
-        return res.status(404).json({ error: "Scene not found." });
-      }
-
+      if (!scene) { fs.unlinkSync(req.file.path); return res.status(404).json({ error: "Scene not found." }); }
       scene.imageUrl = `/images/${req.file.filename}`;
       await project.save();
       res.json({ success: true, imageUrl: scene.imageUrl });
@@ -259,48 +295,28 @@ app.post(
   }
 );
 
-// POST generate scene image with AI
 app.post("/api/projects/:id/scenes/:sceneId/generate-image", async (req, res) => {
   try {
-    if (!process.env.FAL_KEY) {
-      return res.status(500).json({ error: "FAL_KEY is not configured." });
-    }
-
+    if (!process.env.FAL_KEY) return res.status(500).json({ error: "FAL_KEY is not configured." });
     const project = await Project.findOne({ id: req.params.id });
     if (!project) return res.status(404).json({ error: "Project not found." });
-
     const scene = project.scenes.find(s => s.id === req.params.sceneId);
     if (!scene) return res.status(404).json({ error: "Scene not found." });
+    if (!scene.visual && !scene.title) return res.status(400).json({ error: "Scene needs a visual description." });
 
-    if (!scene.visual && !scene.title) {
-      return res.status(400).json({ error: "This scene needs a visual description or title." });
-    }
-
-    const prompt = [
-      scene.visual,
-      scene.title,
-      "Cinematic realistic photography, professional video scene, widescreen composition.",
-    ].filter(Boolean).join(". ").slice(0, 1500);
+    const prompt = [scene.visual, scene.title, "Cinematic realistic photography, professional video scene, widescreen."]
+      .filter(Boolean).join(". ").slice(0, 1500);
 
     const result = await fal.subscribe("fal-ai/flux/schnell", {
-      input: {
-        prompt,
-        image_size:          { width: 1280, height: 720 },
-        num_inference_steps: 4,
-        num_images:          1,
-        output_format:       "jpeg",
-      },
+      input: { prompt, image_size: { width: 1280, height: 720 }, num_inference_steps: 4, num_images: 1, output_format: "jpeg" },
     });
 
     const imageUrl      = result.data.images[0].url;
     const imageResponse = await fetch(imageUrl);
     if (!imageResponse.ok) throw new Error("Could not download the generated image.");
 
-    const filename    = `${crypto.randomUUID()}.jpg`;
-    const imagePath   = path.join(IMAGE_DIR, filename);
-    const imageBuffer = Buffer.from(await imageResponse.arrayBuffer());
-    fs.writeFileSync(imagePath, imageBuffer);
-
+    const filename  = `${crypto.randomUUID()}.jpg`;
+    fs.writeFileSync(path.join(IMAGE_DIR, filename), Buffer.from(await imageResponse.arrayBuffer()));
     scene.imageUrl = `/images/${filename}`;
     await project.save();
     res.json({ success: true, imageUrl: scene.imageUrl });
@@ -310,61 +326,37 @@ app.post("/api/projects/:id/scenes/:sceneId/generate-image", async (req, res) =>
   }
 });
 
-// POST generate scene video with AI
 app.post("/api/projects/:id/scenes/:sceneId/generate-video", async (req, res) => {
   try {
-    if (!process.env.FAL_KEY) {
-      return res.status(500).json({ error: "FAL_KEY is not configured." });
-    }
-
+    if (!process.env.FAL_KEY) return res.status(500).json({ error: "FAL_KEY is not configured." });
     const project = await Project.findOne({ id: req.params.id });
     if (!project) return res.status(404).json({ error: "Project not found." });
-
     const scene = project.scenes.find(s => s.id === req.params.sceneId);
     if (!scene) return res.status(404).json({ error: "Scene not found." });
-
-    if (!scene.imageUrl) {
-      return res.status(400).json({ error: "Generate or upload a scene image first." });
-    }
+    if (!scene.imageUrl) return res.status(400).json({ error: "Generate or upload a scene image first." });
 
     const imagePath = path.join(IMAGE_DIR, path.basename(scene.imageUrl));
-    if (!fs.existsSync(imagePath)) {
-      return res.status(404).json({ error: "Scene image file not found." });
-    }
+    if (!fs.existsSync(imagePath)) return res.status(404).json({ error: "Scene image file not found." });
 
     const ext       = path.extname(imagePath).toLowerCase();
     const mimeTypes = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };
-    const imageBuffer = fs.readFileSync(imagePath);
-    const imageFile   = new File([imageBuffer], path.basename(imagePath), {
-      type: mimeTypes[ext] || "image/jpeg",
-    });
-
+    const imageFile = new File([fs.readFileSync(imagePath)], path.basename(imagePath), { type: mimeTypes[ext] || "image/jpeg" });
     const falImageUrl = await fal.storage.upload(imageFile);
 
-    const prompt = [
-      scene.visual || scene.title,
-      "Animate this image naturally with realistic movement and smooth cinematic camera motion. Preserve the main subject and visual style.",
-    ].join(". ").slice(0, 1500);
+    const prompt = [scene.visual || scene.title,
+      "Animate naturally with realistic movement and smooth cinematic camera motion."]
+      .join(". ").slice(0, 1500);
 
     const result = await fal.subscribe("minimax/h3-max-turbo/image-to-video", {
-      input: {
-        prompt,
-        image_url:             falImageUrl,
-        duration:              5,
-        resolution:            "480P",
-        prompt_expansion_mode: "disabled",
-      },
+      input: { prompt, image_url: falImageUrl, duration: 5, resolution: "480P", prompt_expansion_mode: "disabled" },
     });
 
     const videoUrl      = result.data.video.url;
     const videoResponse = await fetch(videoUrl);
     if (!videoResponse.ok) throw new Error("Could not download generated video.");
 
-    const filename    = `${crypto.randomUUID()}.mp4`;
-    const videoPath   = path.join(SCENE_VIDEO_DIR, filename);
-    const videoBuffer = Buffer.from(await videoResponse.arrayBuffer());
-    fs.writeFileSync(videoPath, videoBuffer);
-
+    const filename = `${crypto.randomUUID()}.mp4`;
+    fs.writeFileSync(path.join(SCENE_VIDEO_DIR, filename), Buffer.from(await videoResponse.arrayBuffer()));
     scene.videoUrl = `/scene-videos/${filename}`;
     await project.save();
     res.json({ success: true, videoUrl: scene.videoUrl });
@@ -374,17 +366,11 @@ app.post("/api/projects/:id/scenes/:sceneId/generate-video", async (req, res) =>
   }
 });
 
-// POST render full project video with FFmpeg
 app.post("/api/projects/:id/render", async (req, res) => {
   let jobDir;
-
   try {
     const project = await Project.findOne({ id: req.params.id }).lean();
-
-    if (!project) {
-      return res.status(404).json({ error: "Project not found." });
-    }
-
+    if (!project) return res.status(404).json({ error: "Project not found." });
     if (!Array.isArray(project.scenes) || project.scenes.length === 0) {
       return res.status(400).json({ error: "This project has no scenes to render." });
     }
@@ -392,145 +378,63 @@ app.post("/api/projects/:id/render", async (req, res) => {
     jobDir = path.join(TEMP_DIR, crypto.randomUUID());
     fs.mkdirSync(jobDir, { recursive: true });
 
-    const clipPaths = [];
-
-    const fontPath = process.platform === "win32"
+    const clipPaths  = [];
+    const fontPath   = process.platform === "win32"
       ? "C\\:/Windows/Fonts/arial.ttf"
       : "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
-
-    const backgrounds = [
-      "0x172033",
-      "0x20354A",
-      "0x263449",
-      "0x183B3B",
-      "0x302B45",
-      "0x243B55"
-    ];
-
-    // Prepare text for display in the video.
-    function wrapText(value, maxLength = 55) {
-      const words = String(value || "").split(/\s+/);
-      const lines = [];
-      let line = "";
-
-      for (const word of words) {
-        if (!word) continue;
-
-        if (line && (line.length + word.length + 1) > maxLength) {
-          lines.push(line);
-          line = word;
-        } else {
-          line += (line ? " " : "") + word;
-        }
-      }
-
-      if (line) lines.push(line);
-
-      return lines.join("\n");
-    }
-
-    // Make file paths safe for FFmpeg filter arguments.
-    function escapeFilterPath(filePath) {
-      return filePath
-        .replace(/\\/g, "/")
-        .replace(/^([A-Za-z]):/, "$1\\:");
-    }
+    const backgrounds = ["0x172033","0x20354A","0x263449","0x183B3B","0x302B45","0x243B55"];
 
     for (let i = 0; i < project.scenes.length; i++) {
-      const scene = project.scenes[i];
-
-      const duration = Math.max(
-        2,
-        Math.min(15, Number(scene.duration) || 5)
-      );
-
+      const scene    = project.scenes[i];
+      const duration = Math.max(2, Math.min(15, Number(scene.duration) || 5));
       const clipPath = path.join(jobDir, `scene-${i + 1}.mp4`);
 
-      const title = wrapText(scene.title || `Scene ${i + 1}`, 35);
-      const narration = wrapText(
-        scene.narration || scene.visual || "",
-        55
-      );
-
-      // Save text in files to avoid FFmpeg special-character problems.
-      const titleFile = path.join(jobDir, `title-${i + 1}.txt`);
+      // Write narration to a text file to avoid special-char issues
       const narrationFile = path.join(jobDir, `narration-${i + 1}.txt`);
-
-      fs.writeFileSync(titleFile, title, "utf8");
-      fs.writeFileSync(narrationFile, narration, "utf8");
-
-      const titleFilePath = escapeFilterPath(titleFile);
+      fs.writeFileSync(narrationFile, wrapText(scene.narration || scene.visual || "", 55), "utf8");
       const narrationFilePath = escapeFilterPath(narrationFile);
 
-      // Check whether this scene already has a generated video or image.
-      const sceneVideoPath = scene.videoUrl
+      // Priority: AI scene video > Pixabay video > still image > color bg
+      let sceneVideoPath = scene.videoUrl
         ? path.join(SCENE_VIDEO_DIR, path.basename(scene.videoUrl))
         : null;
 
-      const hasSceneVideo =
-        sceneVideoPath && fs.existsSync(sceneVideoPath);
+      if (!sceneVideoPath || !fs.existsSync(sceneVideoPath)) {
+        try {
+          const searchTerm = [scene.title, scene.visual, scene.narration]
+            .filter(Boolean).join(" ").slice(0, 100);
+          console.log(`Searching Pixabay for: ${searchTerm}`);
+          const pixabayUrl = await searchPixabayVideo(searchTerm);
+          if (pixabayUrl) {
+            const filename = `pixabay-${crypto.randomUUID()}.mp4`;
+            sceneVideoPath = await downloadPixabayVideo(pixabayUrl, filename);
+            console.log(`Pixabay footage downloaded: ${filename}`);
+          } else {
+            console.log(`No Pixabay footage found for scene ${i + 1}`);
+            sceneVideoPath = null;
+          }
+        } catch (pixabayErr) {
+          console.error("Pixabay footage search failed:", pixabayErr.message);
+          sceneVideoPath = null;
+        }
+      }
 
-      const imagePath = scene.imageUrl
-        ? path.join(IMAGE_DIR, path.basename(scene.imageUrl))
-        : null;
-
-      const hasImage = imagePath && fs.existsSync(imagePath);
+      const hasSceneVideo = sceneVideoPath && fs.existsSync(sceneVideoPath);
+      const imagePath     = scene.imageUrl ? path.join(IMAGE_DIR, path.basename(scene.imageUrl)) : null;
+      const hasImage      = imagePath && fs.existsSync(imagePath);
 
       const ffmpegArgs = ["-y"];
-
       if (hasSceneVideo) {
         ffmpegArgs.push("-i", sceneVideoPath);
       } else if (hasImage) {
-        ffmpegArgs.push(
-          "-loop", "1",
-          "-framerate", "25",
-          "-i", imagePath
-        );
+        ffmpegArgs.push("-loop", "1", "-framerate", "25", "-i", imagePath);
       } else {
-        const background = backgrounds[i % backgrounds.length];
-
-        ffmpegArgs.push(
-          "-f", "lavfi",
-          "-i",
-          `color=c=${background}:s=1280x720:r=25:d=${duration}`
-        );
+        ffmpegArgs.push("-f", "lavfi", "-i", `color=c=${backgrounds[i % backgrounds.length]}:s=1280x720:r=25:d=${duration}`);
       }
 
-      // Prepare the video background.
-      let vf =
-        "scale=1280:720:force_original_aspect_ratio=increase," +
-        "crop=1280:720,setsar=1";
-
-      // Add a subtle moving panel for a simple animated effect.
-      vf +=
-        ",drawbox=x='mod(t*70,1480)-200':y=0:w=200:h=720:" +
-        "color=white@0.06:t=fill";
-
-      // Display the scene title.
-      vf +=
-        `,drawtext=fontfile='${fontPath}':` +
-        `textfile='${titleFilePath}':` +
-        "expansion=none:" +
-        "fontcolor=white:fontsize=48:" +
-        "x=(w-text_w)/2:y=145:" +
-        "box=1:boxcolor=black@0.35:boxborderw=18";
-
-      // Display the narration.
-      if (narration.trim()) {
-        vf +=
-          `,drawtext=fontfile='${fontPath}':` +
-          `textfile='${narrationFilePath}':` +
-          "expansion=none:" +
-          "fontcolor=white:fontsize=28:" +
-          "line_spacing=12:" +
-          "x=(w-text_w)/2:y=h-text_h-100:" +
-          "box=1:boxcolor=black@0.65:boxborderw=14";
-      }
-
-      // Fade each scene in and out.
-      vf +=
-        ",fade=t=in:st=0:d=0.5" +
-        `,fade=t=out:st=${Math.max(0, duration - 0.5)}:d=0.5`;
+      let vf = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,setsar=1";
+      vf += `,drawtext=fontfile='${fontPath}':textfile='${narrationFilePath}':expansion=none:fontcolor=white:fontsize=28:line_spacing=10:x=(w-text_w)/2:y=h-text_h-60:box=1:boxcolor=black@0.6:boxborderw=12`;
+      vf += `,fade=t=in:st=0:d=0.4,fade=t=out:st=${Math.max(0, duration - 0.4)}:d=0.4`;
 
       ffmpegArgs.push(
         "-vf", vf,
@@ -544,72 +448,35 @@ app.post("/api/projects/:id/render", async (req, res) => {
       );
 
       console.log(`Rendering scene ${i + 1} of ${project.scenes.length}`);
-
       await runFFmpeg(ffmpegArgs);
-
       clipPaths.push(clipPath);
     }
 
-    // Join all rendered scenes into one video.
     const concatFile = path.join(jobDir, "clips.txt");
+    fs.writeFileSync(concatFile,
+      clipPaths.map(c => `file '${c.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`).join("\n"),
+      "utf8"
+    );
 
-    const concatContent = clipPaths
-      .map(clip =>
-        `file '${clip.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`
-      )
-      .join("\n");
-
-    fs.writeFileSync(concatFile, concatContent, "utf8");
-
-    // Create the final MP4.
     const outputName = `${crypto.randomUUID()}.mp4`;
     const outputPath = path.join(VIDEO_DIR, outputName);
 
     await runFFmpeg([
-      "-y",
-      "-f", "concat",
-      "-safe", "0",
-      "-i", concatFile,
-      "-c:v", "libx264",
-      "-preset", "ultrafast",
-      "-pix_fmt", "yuv420p",
-      "-r", "25",
-      "-an",
-      "-movflags", "+faststart",
-      outputPath
+      "-y", "-f", "concat", "-safe", "0", "-i", concatFile,
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+      "-r", "25", "-an", "-movflags", "+faststart", outputPath,
     ]);
 
     const videoUrl = `/videos/${outputName}`;
-
-    await Project.updateOne(
-      { id: project.id },
-      {
-        $set: {
-          status: "video-ready",
-          videoUrl
-        }
-      }
-    );
-
+    await Project.updateOne({ id: project.id }, { $set: { status: "video-ready", videoUrl } });
     console.log("Video successfully generated:", videoUrl);
-
-    res.json({
-      success: true,
-      videoUrl
-    });
+    res.json({ success: true, videoUrl });
 
   } catch (err) {
     console.error("Video generation failed:", err);
-
-    res.status(500).json({
-      error: "Video generation failed.",
-      details: err.message
-    });
-
+    res.status(500).json({ error: "Video generation failed.", details: err.message });
   } finally {
-    if (jobDir) {
-      fs.rmSync(jobDir, { recursive: true, force: true });
-    }
+    if (jobDir) fs.rmSync(jobDir, { recursive: true, force: true });
   }
 });
 
