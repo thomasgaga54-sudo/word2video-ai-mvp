@@ -213,7 +213,7 @@ app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
 // ── Routes ────────────────────────────────────────────────────────────────────
-app.get("/api/health", (_req, res) => res.json({ status: "ok", name: "Word2Video AI" }));
+app.get("/api/health", (_req, res) => res.json({ status: "ok", name: "Word2Video AI", version: "1.1" }));
 
 app.get("/api/projects", async (_req, res) => {
   try {
