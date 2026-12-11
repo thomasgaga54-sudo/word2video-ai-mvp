@@ -50,6 +50,8 @@ async function searchPixabayImage(searchTerm) {
 
   return data.hits[0].largeImageURL || data.hits[0].webformatURL || null;
 }
+
+async function searchPixabayVideo(searchTerm) {
   if (!process.env.PIXABAY_API_KEY) {
     throw new Error("Pixabay API key is missing.");
   }
