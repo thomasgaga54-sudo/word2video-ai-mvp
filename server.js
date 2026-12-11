@@ -27,7 +27,29 @@ fs.mkdirSync(IMAGE_DIR,       { recursive: true });
 fs.mkdirSync(TEMP_DIR,        { recursive: true });
 
 // ── Pixabay ───────────────────────────────────────────────────────────────────
-async function searchPixabayVideo(searchTerm) {
+async function searchPixabayImage(searchTerm) {
+  if (!process.env.PIXABAY_API_KEY) {
+    throw new Error("PIXABAY_API_KEY is not configured.");
+  }
+
+  const params = new URLSearchParams({
+    key:        process.env.PIXABAY_API_KEY,
+    q:          searchTerm,
+    image_type: "photo",
+    orientation:"horizontal",
+    per_page:   "10",
+    safesearch: "true",
+    min_width:  "1280",
+  });
+
+  const response = await fetch(`https://pixabay.com/api/?${params.toString()}`);
+  if (!response.ok) throw new Error(`Pixabay API error: ${response.status}`);
+
+  const data = await response.json();
+  if (!data.hits || data.hits.length === 0) return null;
+
+  return data.hits[0].largeImageURL || data.hits[0].webformatURL || null;
+}
   if (!process.env.PIXABAY_API_KEY) {
     throw new Error("Pixabay API key is missing.");
   }
@@ -297,23 +319,27 @@ app.post(
 
 app.post("/api/projects/:id/scenes/:sceneId/generate-image", async (req, res) => {
   try {
-    if (!process.env.FAL_KEY) return res.status(500).json({ error: "FAL_KEY is not configured." });
+    if (!process.env.PIXABAY_API_KEY) {
+      return res.status(500).json({ error: "PIXABAY_API_KEY is not configured." });
+    }
     const project = await Project.findOne({ id: req.params.id });
     if (!project) return res.status(404).json({ error: "Project not found." });
     const scene = project.scenes.find(s => s.id === req.params.sceneId);
     if (!scene) return res.status(404).json({ error: "Scene not found." });
-    if (!scene.visual && !scene.title) return res.status(400).json({ error: "Scene needs a visual description." });
+    if (!scene.visual && !scene.title && !scene.narration) {
+      return res.status(400).json({ error: "Scene needs a visual description." });
+    }
 
-    const prompt = [scene.visual, scene.title, "Cinematic realistic photography, professional video scene, widescreen."]
-      .filter(Boolean).join(". ").slice(0, 1500);
+    const searchTerm = [scene.title, scene.visual, scene.narration]
+      .filter(Boolean).join(" ").slice(0, 100);
 
-    const result = await fal.subscribe("fal-ai/flux/schnell", {
-      input: { prompt, image_size: { width: 1280, height: 720 }, num_inference_steps: 4, num_images: 1, output_format: "jpeg" },
-    });
+    const imageUrl = await searchPixabayImage(searchTerm);
+    if (!imageUrl) {
+      return res.status(404).json({ error: "No matching image found on Pixabay. Try editing the visual description." });
+    }
 
-    const imageUrl      = result.data.images[0].url;
     const imageResponse = await fetch(imageUrl);
-    if (!imageResponse.ok) throw new Error("Could not download the generated image.");
+    if (!imageResponse.ok) throw new Error("Could not download the image.");
 
     const filename  = `${crypto.randomUUID()}.jpg`;
     fs.writeFileSync(path.join(IMAGE_DIR, filename), Buffer.from(await imageResponse.arrayBuffer()));
@@ -321,8 +347,8 @@ app.post("/api/projects/:id/scenes/:sceneId/generate-image", async (req, res) =>
     await project.save();
     res.json({ success: true, imageUrl: scene.imageUrl });
   } catch (err) {
-    console.error("AI image generation failed:", err);
-    res.status(500).json({ error: err.message || "AI image generation failed." });
+    console.error("Image generation failed:", err);
+    res.status(500).json({ error: err.message || "Image generation failed." });
   }
 });
 

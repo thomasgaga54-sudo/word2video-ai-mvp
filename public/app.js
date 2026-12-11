@@ -146,7 +146,7 @@ function renderStoryboard(project) {
   type="button"
   data-generate-image="${i}"
   >
-  ✨ Generate AI Image
+  ✨ Find Image from Pixabay
   </button>
 <button
   type="button"
@@ -238,7 +238,7 @@ board.querySelectorAll("[data-generate-image]").forEach(button => {
       button.disabled = true;
       button.textContent = "Generating image...";
 
-      toast("AI is generating your scene image...");
+      toast("Searching Pixabay for a matching image...");
 
       const response = await fetch(
         `/api/projects/${encodeURIComponent(currentProject.id)}/scenes/${encodeURIComponent(scene.id)}/generate-image`,
@@ -254,11 +254,11 @@ board.querySelectorAll("[data-generate-image]").forEach(button => {
       scene.imageUrl = result.imageUrl;
 
       renderStoryboard(currentProject);
-      toast("AI scene image generated successfully!");
+      toast("Pixabay image found!");
 
     } catch (err) {
       button.disabled = false;
-      button.textContent = "✨ Generate AI Image";
+      button.textContent = "✨ Find Image from Pixabay";
       toast(err.message);
     }
   });
