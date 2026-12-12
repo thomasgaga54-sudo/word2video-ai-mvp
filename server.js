@@ -487,6 +487,46 @@ app.post("/api/projects/:id/render", async (req, res) => {
       clipPaths.push(clipPath);
     }
 
+    // ── Caption outro scene ───────────────────────────────────────────────────
+    if (project.caption && project.caption.trim()) {
+      const outroDuration = 5;
+      const outroClip     = path.join(jobDir, "outro.mp4");
+      const captionFile   = path.join(jobDir, "caption.txt");
+
+      // Split caption into lines for display (strip URLs to a shorter label)
+      const captionText = wrapText(project.caption.trim(), isPortrait ? 32 : 55);
+      fs.writeFileSync(captionFile, captionText, "utf8");
+      const captionFilePath = escapeFilterPath(captionFile);
+
+      const outroVf = [
+        `format=yuv420p`,
+        // Dark gradient background
+        `drawbox=x=0:y=0:w=${vidW}:h=${vidH}:color=0x0a0a0a:t=fill`,
+        // Caption text centered
+        `drawtext=fontfile='${fontPath}':textfile='${captionFilePath}':expansion=none:fontcolor=white:fontsize=${isPortrait ? 30 : 28}:line_spacing=14:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:boxborderw=16`,
+        // Fade in/out
+        `fade=t=in:st=0:d=0.6`,
+        `fade=t=out:st=${outroDuration - 0.6}:d=0.6`,
+      ].join(",");
+
+      await runFFmpeg([
+        "-y",
+        "-f", "lavfi",
+        "-i", `color=c=0x0a0a0a:s=${resolution}:r=25:d=${outroDuration}`,
+        "-vf", outroVf,
+        "-t", String(outroDuration),
+        "-an",
+        "-c:v", "libx264",
+        "-preset", "ultrafast",
+        "-pix_fmt", "yuv420p",
+        "-r", "25",
+        outroClip,
+      ]);
+
+      clipPaths.push(outroClip);
+      console.log("Caption outro rendered.");
+    }
+
     const concatFile = path.join(jobDir, "clips.txt");
     fs.writeFileSync(concatFile,
       clipPaths.map(c => `file '${c.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`).join("\n"),
