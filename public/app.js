@@ -2,6 +2,7 @@
 const $ = (s) => document.querySelector(s);
 
 let mode = "prompt";
+let format = "landscape";
 let currentProject = null;
 
 const input = $("#video-input");
@@ -28,6 +29,15 @@ function showView(view) {
 
 document.querySelectorAll(".nav").forEach(b =>
   b.addEventListener("click", () => showView(b.dataset.view))
+);
+
+document.querySelectorAll(".format-tab").forEach(b =>
+  b.addEventListener("click", () => {
+    format = b.dataset.format;
+    document.querySelectorAll(".format-tab").forEach(x =>
+      x.classList.toggle("selected", x === b)
+    );
+  })
 );
 
 document.querySelectorAll(".mode-tab").forEach(b =>
@@ -71,7 +81,9 @@ $("#create-btn").addEventListener("click", async () => {
       body: JSON.stringify({
         title: $("#video-title").value,
         input: text,
-        mode
+        mode,
+        format,
+        caption: $("#social-caption").value.trim()
       })
     });
 
@@ -121,7 +133,7 @@ function renderStoryboard(project) {
     `<div class="panel-heading">
       <div>
         <h2>${escapeHtml(project.title)}</h2>
-        <p>${project.scenes.length} scenes · Editable storyboard</p>
+        <p>${project.scenes.length} scenes · ${project.format === "portrait" ? "9:16 Portrait" : "16:9 Landscape"}</p>
       </div>
     </div>` +
 
@@ -186,9 +198,20 @@ ${s.videoUrl
       <p id="render-status" role="status"></p>
     </div>` +
 
+    (project.caption ? `<div class="caption-box">
+      <label>Social media caption</label>
+      <p>${escapeHtml(project.caption)}</p>
+      <button class="secondary" id="copy-caption">📋 Copy caption</button>
+    </div>` : "") +
+
     existingVideo;
 
   $("#save-scenes").addEventListener("click", saveScenes);
+  if (project.caption && $("#copy-caption")) {
+    $("#copy-caption").addEventListener("click", () => {
+      navigator.clipboard.writeText(project.caption).then(() => toast("Caption copied!"));
+    });
+  }
 board.querySelectorAll("[data-image-upload]").forEach(input => {
   input.addEventListener("change", async () => {
     const file = input.files[0];

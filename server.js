@@ -137,6 +137,8 @@ const projectSchema = new mongoose.Schema({
   id:        { type: String, required: true, unique: true },
   title:     String,
   mode:      { type: String, default: "script" },
+  format:    { type: String, default: "landscape" },
+  caption:   String,
   input:     String,
   scenes:    [sceneSchema],
   createdAt: { type: String, default: () => new Date().toISOString() },
@@ -227,7 +229,7 @@ app.get("/api/projects", async (_req, res) => {
 });
 
 app.post("/api/projects", async (req, res) => {
-  const { title, input, mode = "script" } = req.body || {};
+  const { title, input, mode = "script", format = "landscape", caption = "" } = req.body || {};
   if (typeof input !== "string" || !input.trim()) {
     return res.status(400).json({ error: "Please enter a prompt or script." });
   }
@@ -259,6 +261,8 @@ app.post("/api/projects", async (req, res) => {
       id:        `project-${Date.now()}`,
       title:     projectTitle,
       mode,
+      format,
+      caption,
       input:     input.trim(),
       scenes,
       createdAt: new Date().toISOString(),
@@ -407,7 +411,10 @@ app.post("/api/projects/:id/render", async (req, res) => {
     fs.mkdirSync(jobDir, { recursive: true });
 
     const clipPaths  = [];
-    const fontPath   = process.platform === "win32"
+    const isPortrait  = project.format === "portrait";
+    const resolution  = isPortrait ? "720x1280" : "1280x720";
+    const [vidW, vidH] = isPortrait ? [720, 1280] : [1280, 720];
+    const fontPath    = process.platform === "win32"
       ? "C\\:/Windows/Fonts/arial.ttf"
       : "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
     const backgrounds = ["0x172033","0x20354A","0x263449","0x183B3B","0x302B45","0x243B55"];
@@ -457,10 +464,10 @@ app.post("/api/projects/:id/render", async (req, res) => {
       } else if (hasImage) {
         ffmpegArgs.push("-loop", "1", "-framerate", "25", "-i", imagePath);
       } else {
-        ffmpegArgs.push("-f", "lavfi", "-i", `color=c=${backgrounds[i % backgrounds.length]}:s=1280x720:r=25:d=${duration}`);
+        ffmpegArgs.push("-f", "lavfi", "-i", `color=c=${backgrounds[i % backgrounds.length]}:s=${resolution}:r=25:d=${duration}`);
       }
 
-      let vf = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,setsar=1";
+      let vf = `scale=${vidW}:${vidH}:force_original_aspect_ratio=increase,crop=${vidW}:${vidH},setsar=1`;
       vf += `,drawtext=fontfile='${fontPath}':textfile='${narrationFilePath}':expansion=none:fontcolor=white:fontsize=28:line_spacing=10:x=(w-text_w)/2:y=h-text_h-60:box=1:boxcolor=black@0.6:boxborderw=12`;
       vf += `,fade=t=in:st=0:d=0.4,fade=t=out:st=${Math.max(0, duration - 0.4)}:d=0.4`;
 

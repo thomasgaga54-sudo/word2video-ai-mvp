@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Word2Video AI</title>
-  <link rel="stylesheet" href="/styles.css?v=2">
+  <link rel="stylesheet" href="/styles.css?v=3">
 </head>
 <body>
   <aside class="sidebar">
@@ -32,9 +32,16 @@
           </div>
           <label for="video-title">Project name <span>Optional</span></label>
           <input id="video-title" placeholder="e.g. A Greener Tomorrow">
+          <label for="video-format">Video format</label>
+          <div class="format-tabs">
+            <button class="format-tab selected" data-format="landscape">⬛ <b>16:9 Landscape</b><small>YouTube / Web</small></button>
+            <button class="format-tab" data-format="portrait">▮ <b>9:16 Portrait</b><small>TikTok / Reels</small></button>
+          </div>
           <label for="video-input" id="input-label">Describe the video you want to create</label>
           <textarea id="video-input" rows="8" placeholder="A hopeful short film about a young person planting trees in a Nigerian community..."></textarea>
           <div class="input-footer"><span id="char-count">0 characters</span><span>Up to 20 starter scenes</span></div>
+          <label for="social-caption">Social media caption <span>Optional</span></label>
+          <textarea id="social-caption" rows="3" placeholder="🎬 Add a caption for Instagram, TikTok or Twitter..."></textarea>
           <button class="primary" id="create-btn"><span>✦</span> Create storyboard <span class="arrow">→</span></button>
           <p class="note">This MVP creates an editable storyboard. AI footage and video export are coming in the next build.</p>
         </section>
@@ -52,6 +59,6 @@
     </section>
   </main>
   <div id="toast" class="toast" role="status"></div>
-  <script src="/app.js?v=3"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>
