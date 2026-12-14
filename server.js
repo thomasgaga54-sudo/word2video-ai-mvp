@@ -489,37 +489,54 @@ app.post("/api/projects/:id/render", async (req, res) => {
 
     // ── Caption outro scene ───────────────────────────────────────────────────
     if (project.caption && project.caption.trim()) {
-      const outroDuration = 5;
+      const outroDuration = 6;
       const outroClip     = path.join(jobDir, "outro.mp4");
       const captionFile   = path.join(jobDir, "caption.txt");
+      const taglineFile   = path.join(jobDir, "tagline.txt");
 
-      // Split caption into lines for display (strip URLs to a shorter label)
-      const captionText = wrapText(project.caption.trim(), isPortrait ? 32 : 55);
-      fs.writeFileSync(captionFile, captionText, "utf8");
+      // FFmpeg drawtext cannot render emoji — strip them out
+      const cleanCaption = project.caption.trim()
+        .replace(/[^\x00-\x7F]/g, "")
+        .trim();
+      fs.writeFileSync(captionFile, wrapText(cleanCaption, isPortrait ? 32 : 52), "utf8");
       const captionFilePath = escapeFilterPath(captionFile);
 
+      // Tagline without emoji
+      fs.writeFileSync(taglineFile, "Plant trees.  Protect nature.  Build a greener future.", "utf8");
+      const taglineFilePath = escapeFilterPath(taglineFile);
+
+      const topBand   = Math.round(vidH * 0.35);
+      const midStart  = Math.round(vidH * 0.30);
+      const midH      = Math.round(vidH * 0.40);
+      const botStart  = Math.round(vidH * 0.65);
+      const botH      = Math.round(vidH * 0.35);
+      const dividerY  = Math.round(vidH * 0.44);
+      const taglineY  = Math.round(vidH * 0.16);
+      const captionY  = Math.round(vidH * 0.52);
+      const sideMargin = Math.round(vidW * 0.08);
+
       const outroVf = [
-        `format=yuv420p`,
-        // Dark gradient background
-        `drawbox=x=0:y=0:w=${vidW}:h=${vidH}:color=0x0a0a0a:t=fill`,
-        // Caption text centered
-        `drawtext=fontfile='${fontPath}':textfile='${captionFilePath}':expansion=none:fontcolor=white:fontsize=${isPortrait ? 30 : 28}:line_spacing=14:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:boxborderw=16`,
-        // Fade in/out
+        "format=yuv420p",
+        `drawbox=x=0:y=0:w=${vidW}:h=${vidH}:color=0x1a4731:t=fill`,
+        `drawbox=x=0:y=0:w=${vidW}:h=${topBand}:color=0x2d6a4f@0.9:t=fill`,
+        `drawbox=x=0:y=${midStart}:w=${vidW}:h=${midH}:color=0x1b4332@0.85:t=fill`,
+        `drawbox=x=0:y=${botStart}:w=${vidW}:h=${botH}:color=0x081c15@0.95:t=fill`,
+        `drawbox=x=0:y=0:w=${vidW}:h=8:color=0x52b788:t=fill`,
+        `drawbox=x=0:y=${vidH - 8}:w=${vidW}:h=8:color=0x52b788:t=fill`,
+        `drawtext=fontfile='${fontPath}':textfile='${taglineFilePath}':expansion=none:fontcolor=0xb7e4c7:fontsize=${isPortrait ? 24 : 22}:x=(w-text_w)/2:y=${taglineY}`,
+        `drawbox=x=${sideMargin}:y=${dividerY}:w=${vidW - sideMargin * 2}:h=2:color=0x52b788@0.8:t=fill`,
+        `drawtext=fontfile='${fontPath}':textfile='${captionFilePath}':expansion=none:fontcolor=white:fontsize=${isPortrait ? 28 : 26}:line_spacing=12:x=(w-text_w)/2:y=${captionY}`,
         `fade=t=in:st=0:d=0.6`,
         `fade=t=out:st=${outroDuration - 0.6}:d=0.6`,
       ].join(",");
 
       await runFFmpeg([
-        "-y",
-        "-f", "lavfi",
-        "-i", `color=c=0x0a0a0a:s=${resolution}:r=25:d=${outroDuration}`,
+        "-y", "-f", "lavfi",
+        "-i", `color=c=0x1a4731:s=${resolution}:r=25:d=${outroDuration}`,
         "-vf", outroVf,
         "-t", String(outroDuration),
-        "-an",
-        "-c:v", "libx264",
-        "-preset", "ultrafast",
-        "-pix_fmt", "yuv420p",
-        "-r", "25",
+        "-an", "-c:v", "libx264", "-preset", "ultrafast",
+        "-pix_fmt", "yuv420p", "-r", "25",
         outroClip,
       ]);
 
