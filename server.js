@@ -11,6 +11,42 @@ const multer     = require("multer");
 
 const app = express();
 
+function generateVoiceover(text, outputPath) {
+  return new Promise((resolve, reject) => {
+    const { spawn } = require('child_process');
+    const process = spawn('py', [
+      '-m',
+      'edge_tts',
+      '--voice',
+      'en-US-GuyNeural',
+      '--rate=-10%',
+      '--pitch=-15Hz',
+      '--text',
+      text,
+      '--write-media',
+      outputPath
+    ], {
+      windowsHide: true
+    });
+
+    let errorOutput = '';
+
+    process.stderr.on('data', data => {
+      errorOutput += data.toString();
+    });
+
+    process.on('error', reject);
+
+    process.on('close', code => {
+      if (code === 0) {
+        resolve(outputPath);
+      } else {
+        reject(new Error(errorOutput || `Voice generation failed: ${code}`));
+      }
+    });
+  });
+}
+
 fal.config({ credentials: process.env.FAL_KEY });
 
 const PORT            = process.env.PORT || 3001;
@@ -484,7 +520,40 @@ app.post("/api/projects/:id/render", async (req, res) => {
 
       console.log(`Rendering scene ${i + 1} of ${project.scenes.length}`);
       await runFFmpeg(ffmpegArgs);
-      clipPaths.push(clipPath);
+
+      // ── Voiceover ──────────────────────────────────────────────────────────
+      const narrationText = (scene.narration || scene.visual || "").trim();
+      const silentClip    = clipPath;
+      const audioPath     = path.join(jobDir, `audio-${i + 1}.mp3`);
+      const mixedClip     = path.join(jobDir, `mixed-${i + 1}.mp4`);
+
+      let finalClip = silentClip;
+
+      if (narrationText) {
+        try {
+          await generateVoiceover(narrationText, audioPath);
+
+          // Mux video + audio, trim to scene duration
+          await runFFmpeg([
+            "-y",
+            "-i", silentClip,
+            "-i", audioPath,
+            "-c:v", "copy",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            "-shortest",
+            "-t", String(duration),
+            mixedClip,
+          ]);
+
+          finalClip = mixedClip;
+          console.log(`Voiceover added to scene ${i + 1}`);
+        } catch (voiceErr) {
+          console.warn(`Voiceover failed for scene ${i + 1}, using silent clip:`, voiceErr.message);
+        }
+      }
+
+      clipPaths.push(finalClip);
     }
 
     // ── Caption outro scene ───────────────────────────────────────────────────
@@ -556,7 +625,8 @@ app.post("/api/projects/:id/render", async (req, res) => {
     await runFFmpeg([
       "-y", "-f", "concat", "-safe", "0", "-i", concatFile,
       "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-      "-r", "25", "-an", "-movflags", "+faststart", outputPath,
+      "-c:a", "aac", "-b:a", "128k",
+      "-r", "25", "-movflags", "+faststart", outputPath,
     ]);
 
     const videoUrl = `/videos/${outputName}`;
