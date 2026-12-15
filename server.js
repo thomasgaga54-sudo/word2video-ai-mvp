@@ -12,20 +12,24 @@ const multer     = require("multer");
 const app = express();
 
 function generateVoiceover(text, outputPath) {
-  return new Promise((resolve, reject) => {
-    const { MsEdgeTTS, OUTPUT_FORMAT } = require("msedge-tts");
-    const tts = new MsEdgeTTS();
-    tts.setMetadata(
-      "en-US-GuyNeural",
-      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
-    ).then(() => {
-      const { audioStream } = tts.toStream(text);
-      const fileStream = require("fs").createWriteStream(outputPath);
-      audioStream.pipe(fileStream);
-      fileStream.on("finish", () => resolve(outputPath));
-      fileStream.on("error", reject);
-      audioStream.on("error", reject);
-    }).catch(reject);
+  return new Promise(async (resolve, reject) => {
+    try {
+      const { OpenAI } = require("openai");
+      const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+      const mp3 = await openai.audio.speech.create({
+        model: "tts-1",
+        voice: "onyx",
+        input: text.slice(0, 4096),
+        speed: 0.95,
+      });
+
+      const buffer = Buffer.from(await mp3.arrayBuffer());
+      fs.writeFileSync(outputPath, buffer);
+      resolve(outputPath);
+    } catch (err) {
+      reject(err);
+    }
   });
 }
 
