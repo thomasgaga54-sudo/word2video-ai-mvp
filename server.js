@@ -13,37 +13,19 @@ const app = express();
 
 function generateVoiceover(text, outputPath) {
   return new Promise((resolve, reject) => {
-    const { spawn } = require('child_process');
-    const process = spawn('py', [
-      '-m',
-      'edge_tts',
-      '--voice',
-      'en-US-GuyNeural',
-      '--rate=-10%',
-      '--pitch=-15Hz',
-      '--text',
-      text,
-      '--write-media',
-      outputPath
-    ], {
-      windowsHide: true
-    });
-
-    let errorOutput = '';
-
-    process.stderr.on('data', data => {
-      errorOutput += data.toString();
-    });
-
-    process.on('error', reject);
-
-    process.on('close', code => {
-      if (code === 0) {
-        resolve(outputPath);
-      } else {
-        reject(new Error(errorOutput || `Voice generation failed: ${code}`));
-      }
-    });
+    const { MsEdgeTTS, OUTPUT_FORMAT } = require("msedge-tts");
+    const tts = new MsEdgeTTS();
+    tts.setMetadata(
+      "en-US-GuyNeural",
+      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+    ).then(() => {
+      const { audioStream } = tts.toStream(text);
+      const fileStream = require("fs").createWriteStream(outputPath);
+      audioStream.pipe(fileStream);
+      fileStream.on("finish", () => resolve(outputPath));
+      fileStream.on("error", reject);
+      audioStream.on("error", reject);
+    }).catch(reject);
   });
 }
 
