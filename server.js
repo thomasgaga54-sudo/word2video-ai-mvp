@@ -490,7 +490,10 @@ app.post("/api/projects/:id/render", async (req, res) => {
       }
 
       let vf = `scale=${vidW}:${vidH}:force_original_aspect_ratio=increase,crop=${vidW}:${vidH},setsar=1`;
-      vf += `,drawtext=fontfile='${fontPath}':textfile='${narrationFilePath}':expansion=none:fontcolor=white:fontsize=28:line_spacing=10:x=(w-text_w)/2:y=h-text_h-60:box=1:boxcolor=black@0.6:boxborderw=12`;
+      const narrationForOverlay = (scene.narration || scene.visual || "").trim();
+      if (narrationForOverlay) {
+        vf += `,drawtext=fontfile='${fontPath}':textfile='${narrationFilePath}':expansion=none:fontcolor=white:fontsize=28:line_spacing=10:x=(w-text_w)/2:y=h-text_h-60:box=1:boxcolor=black@0.6:boxborderw=12`;
+      }
       vf += `,fade=t=in:st=0:d=0.4,fade=t=out:st=${Math.max(0, duration - 0.4)}:d=0.4`;
 
       ffmpegArgs.push(
@@ -508,35 +511,52 @@ app.post("/api/projects/:id/render", async (req, res) => {
       await runFFmpeg(ffmpegArgs);
 
       // ── Voiceover ──────────────────────────────────────────────────────────
-      const narrationText = (scene.narration || scene.visual || "").trim();
+      const narrationText = narrationForOverlay;
       const silentClip    = clipPath;
       const audioPath     = path.join(jobDir, `audio-${i + 1}.mp3`);
       const mixedClip     = path.join(jobDir, `mixed-${i + 1}.mp4`);
 
-      let finalClip = silentClip;
+      let finalClip = null;
 
       if (narrationText) {
         try {
           await generateVoiceover(narrationText, audioPath);
 
-          // Mux video + audio, trim to scene duration
-          await runFFmpeg([
-            "-y",
-            "-i", silentClip,
-            "-i", audioPath,
-            "-c:v", "copy",
-            "-c:a", "aac",
-            "-b:a", "128k",
-            "-shortest",
-            "-t", String(duration),
-            mixedClip,
-          ]);
-
-          finalClip = mixedClip;
-          console.log(`Voiceover added to scene ${i + 1}`);
+          if (fs.existsSync(audioPath) && fs.statSync(audioPath).size > 0) {
+            // Mux video + voiceover; normalize audio so all clips match
+            await runFFmpeg([
+              "-y",
+              "-i", silentClip,
+              "-i", audioPath,
+              "-map", "0:v:0", "-map", "1:a:0",
+              "-c:v", "copy",
+              "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+              "-t", String(duration),
+              mixedClip,
+            ]);
+            finalClip = mixedClip;
+            console.log(`Voiceover added to scene ${i + 1}`);
+          }
         } catch (voiceErr) {
-          console.warn(`Voiceover failed for scene ${i + 1}, using silent clip:`, voiceErr.message);
+          console.warn(`Voiceover failed for scene ${i + 1}:`, voiceErr.message);
         }
+      }
+
+      // Guarantee an audio stream in every clip so concat stays uniform
+      if (!finalClip) {
+        const paddedClip = path.join(jobDir, `pad-${i + 1}.mp4`);
+        await runFFmpeg([
+          "-y",
+          "-i", silentClip,
+          "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+          "-map", "0:v:0", "-map", "1:a:0",
+          "-c:v", "copy",
+          "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+          "-t", String(duration),
+          "-shortest",
+          paddedClip,
+        ]);
+        finalClip = paddedClip;
       }
 
       clipPaths.push(finalClip);
@@ -588,9 +608,12 @@ app.post("/api/projects/:id/render", async (req, res) => {
       await runFFmpeg([
         "-y", "-f", "lavfi",
         "-i", `color=c=0x1a4731:s=${resolution}:r=25:d=${outroDuration}`,
+        "-f", "lavfi", "-i", `anullsrc=r=44100:cl=stereo:d=${outroDuration}`,
         "-vf", outroVf,
+        "-map", "0:v:0", "-map", "1:a:0",
         "-t", String(outroDuration),
-        "-an", "-c:v", "libx264", "-preset", "ultrafast",
+        "-c:v", "libx264", "-preset", "ultrafast",
+        "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
         "-pix_fmt", "yuv420p", "-r", "25",
         outroClip,
       ]);
