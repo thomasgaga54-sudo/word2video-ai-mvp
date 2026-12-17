@@ -154,6 +154,9 @@ function connectDB() {
 
 connectDB();
 
+console.log("FFmpeg binary:", ffmpegBinary());
+console.log("Font for drawtext:", resolveFont() || "none found");
+
 const sceneSchema = new mongoose.Schema({
   id:        String,
   title:     String,
@@ -226,13 +229,47 @@ function escapeFilterPath(filePath) {
     .replace(/^([A-Za-z]):/, "$1\\:");
 }
 
-function runFFmpeg(args) {
-  const ffmpegBin = process.platform === "win32"
-    ? "C:\\Users\\EJAIRU\\Downloads\\ffmpeg-9.1-full_build\\ffmpeg-9.1-full_build\\bin\\ffmpeg.exe"
-    : "ffmpeg";
+function ffmpegBinary() {
+  if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
+  try {
+    const p = require("ffmpeg-static");
+    if (p && fs.existsSync(p)) return p;
+  } catch { /* package not installed */ }
+  if (process.platform === "win32") {
+    const local =
+      "C:\\Users\\EJAIRU\\Downloads\\ffmpeg-9.1-full_build\\ffmpeg-9.1-full_build\\bin\\ffmpeg.exe";
+    if (fs.existsSync(local)) return local;
+  }
+  return "ffmpeg";
+}
 
+// Pick the first readable TTF so drawtext works on Windows and Render alike.
+function resolveFont() {
+  const candidates = [
+    process.env.FONT_PATH,
+    "C:\\Windows\\Fonts\\arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+  ].filter(Boolean);
+
+  for (const c of candidates) {
+    try { if (fs.existsSync(c)) return c; } catch { /* ignore */ }
+  }
+  return null;
+}
+
+function ffmpegFontFilterPath() {
+  const font = resolveFont();
+  if (!font) return null;
+  let p = font.replace(/\\/g, "/");
+  if (/^[A-Za-z]:/.test(p)) p = p.replace(/^([A-Za-z]):/, "$1\\:");
+  return p;
+}
+
+function runFFmpeg(args) {
   return new Promise((resolve, reject) => {
-    const ffmpeg = spawn(ffmpegBin, args, { windowsHide: true });
+    const ffmpeg = spawn(ffmpegBinary(), args, { windowsHide: true });
     let errorText = "";
     ffmpeg.stderr.on("data", (data) => { errorText += data.toString(); });
     ffmpeg.on("error", reject);
@@ -445,9 +482,8 @@ app.post("/api/projects/:id/render", async (req, res) => {
     const isPortrait  = project.format === "portrait";
     const resolution  = isPortrait ? "720x1280" : "1280x720";
     const [vidW, vidH] = isPortrait ? [720, 1280] : [1280, 720];
-    const fontPath    = process.platform === "win32"
-      ? "C\\:/Windows/Fonts/arial.ttf"
-      : "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+    const fontPath = ffmpegFontFilterPath();
+    if (!fontPath) console.warn("No TTF font found; rendering without text overlays.");
     const backgrounds = ["0x172033","0x20354A","0x263449","0x183B3B","0x302B45","0x243B55"];
 
     for (let i = 0; i < project.scenes.length; i++) {
@@ -500,7 +536,7 @@ app.post("/api/projects/:id/render", async (req, res) => {
 
       let vf = `scale=${vidW}:${vidH}:force_original_aspect_ratio=increase,crop=${vidW}:${vidH},setsar=1`;
       const narrationForOverlay = (scene.narration || scene.visual || "").trim();
-      if (narrationForOverlay) {
+      if (narrationForOverlay && fontPath) {
         vf += `,drawtext=fontfile='${fontPath}':textfile='${narrationFilePath}':expansion=none:fontcolor=white:fontsize=28:line_spacing=10:x=(w-text_w)/2:y=h-text_h-60:box=1:boxcolor=black@0.6:boxborderw=12`;
       }
       vf += `,fade=t=in:st=0:d=0.4,fade=t=out:st=${Math.max(0, duration - 0.4)}:d=0.4`;
@@ -607,12 +643,16 @@ app.post("/api/projects/:id/render", async (req, res) => {
         `drawbox=x=0:y=${botStart}:w=${vidW}:h=${botH}:color=0x081c15@0.95:t=fill`,
         `drawbox=x=0:y=0:w=${vidW}:h=8:color=0x52b788:t=fill`,
         `drawbox=x=0:y=${vidH - 8}:w=${vidW}:h=8:color=0x52b788:t=fill`,
-        `drawtext=fontfile='${fontPath}':textfile='${taglineFilePath}':expansion=none:fontcolor=0xb7e4c7:fontsize=${isPortrait ? 24 : 22}:x=(w-text_w)/2:y=${taglineY}`,
+        fontPath
+          ? `drawtext=fontfile='${fontPath}':textfile='${taglineFilePath}':expansion=none:fontcolor=0xb7e4c7:fontsize=${isPortrait ? 24 : 22}:x=(w-text_w)/2:y=${taglineY}`
+          : null,
         `drawbox=x=${sideMargin}:y=${dividerY}:w=${vidW - sideMargin * 2}:h=2:color=0x52b788@0.8:t=fill`,
-        `drawtext=fontfile='${fontPath}':textfile='${captionFilePath}':expansion=none:fontcolor=white:fontsize=${isPortrait ? 28 : 26}:line_spacing=12:x=(w-text_w)/2:y=${captionY}`,
+        fontPath
+          ? `drawtext=fontfile='${fontPath}':textfile='${captionFilePath}':expansion=none:fontcolor=white:fontsize=${isPortrait ? 28 : 26}:line_spacing=12:x=(w-text_w)/2:y=${captionY}`
+          : null,
         `fade=t=in:st=0:d=0.6`,
         `fade=t=out:st=${outroDuration - 0.6}:d=0.6`,
-      ].join(",");
+      ].filter(Boolean).join(",");
 
       await runFFmpeg([
         "-y", "-f", "lavfi",
