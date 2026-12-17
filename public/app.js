@@ -373,7 +373,10 @@ async function saveScenes() {
       }
     );
 
-    if (!response.ok) throw new Error("Save failed.");
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.error || `Save failed (${response.status}). Check that MongoDB is connected.`);
+    }
 
     currentProject = await response.json();
     toast("Scene edits saved.");
@@ -410,7 +413,8 @@ async function generateVideo() {
     );
 
     if (!saveResponse.ok) {
-      throw new Error("Could not save your storyboard.");
+      const err = await saveResponse.json().catch(() => ({}));
+      throw new Error(err.error || `Could not save your storyboard (${saveResponse.status}). Check that MongoDB is connected.`);
     }
 
     currentProject = await saveResponse.json();
