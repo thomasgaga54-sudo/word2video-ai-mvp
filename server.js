@@ -11,6 +11,15 @@ const multer     = require("multer");
 
 const app = express();
 
+// Keep the process alive and loud when something escapes a route handler,
+// so in-flight requests still get a JSON error instead of a dead connection.
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled rejection:", reason && reason.stack ? reason.stack : reason);
+});
+process.on("uncaughtException", (err) => {
+  console.error("Uncaught exception:", err && err.stack ? err.stack : err);
+});
+
 function generateVoiceover(text, outputPath) {
   return new Promise(async (resolve, reject) => {
     try {

@@ -7,6 +7,23 @@ let currentProject = null;
 
 const input = $("#video-input");
 
+// Parse API responses safely: a crashed or empty response yields a
+// readable error instead of "Unexpected end of JSON input".
+async function readJSON(response, fallback) {
+  let body = "";
+  try {
+    body = await response.text();
+  } catch {
+    return { error: fallback };
+  }
+  if (!body.trim()) return { error: fallback };
+  try {
+    return JSON.parse(body);
+  } catch {
+    return { error: `${fallback} (server sent an unreadable response)` };
+  }
+}
+
 function toast(message) {
   const el = $("#toast");
   el.textContent = message;
@@ -87,7 +104,7 @@ $("#create-btn").addEventListener("click", async () => {
       })
     });
 
-    const data = await response.json();
+    const data = await readJSON(response, `Could not create project (${response.status}). Is the server connected to MongoDB?`);
 
     if (!response.ok) {
       throw new Error(data.error || "Could not create project.");
@@ -374,11 +391,11 @@ async function saveScenes() {
     );
 
     if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      throw new Error(err.error || `Save failed (${response.status}). Check that MongoDB is connected.`);
+      const err = await readJSON(response, `Save failed (${response.status}). Check that MongoDB is connected.`);
+      throw new Error(err.error || `Save failed (${response.status}).`);
     }
 
-    currentProject = await response.json();
+    currentProject = await readJSON(response, "Save returned no data.");
     toast("Scene edits saved.");
 
   } catch (err) {
@@ -413,11 +430,11 @@ async function generateVideo() {
     );
 
     if (!saveResponse.ok) {
-      const err = await saveResponse.json().catch(() => ({}));
-      throw new Error(err.error || `Could not save your storyboard (${saveResponse.status}). Check that MongoDB is connected.`);
+      const err = await readJSON(saveResponse, `Could not save your storyboard (${saveResponse.status}). Check that MongoDB is connected.`);
+      throw new Error(err.error || `Could not save your storyboard (${saveResponse.status}).`);
     }
 
-    currentProject = await saveResponse.json();
+    currentProject = await readJSON(saveResponse, "Storyboard save returned no data.");
 
     const sceneCount = currentProject.scenes.length;
     const hasVideos  = currentProject.scenes.some(s => s.videoUrl);
@@ -434,7 +451,7 @@ async function generateVideo() {
       { method: "POST" }
     );
 
-    const result = await response.json();
+    const result = await readJSON(response, `Video generation failed (${response.status}). The server may have stopped mid-render; check its console output.`);
 
     if (!response.ok) {
       throw new Error(result.error || "Video generation failed.");
