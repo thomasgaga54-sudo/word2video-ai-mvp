@@ -628,6 +628,37 @@ app.post("/api/projects/:id/render", async (req, res) => {
   }
 });
 
+// GET download the rendered MP4 for a project
+app.get("/api/projects/:id/download", async (req, res) => {
+  try {
+    const project = await Project.findOne({ id: req.params.id }).lean();
+    if (!project || !project.videoUrl) {
+      return res.status(404).json({ error: "No rendered video for this project yet." });
+    }
+
+    const fileName = path.basename(project.videoUrl);
+    const filePath = path.join(VIDEO_DIR, fileName);
+
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: "Video file not found on the server." });
+    }
+
+    const safeTitle = String(project.title || "video")
+      .replace(/[^a-z0-9]+/gi, "-")
+      .replace(/^-+|-+$/g, "") || "video";
+
+    res.setHeader("Content-Type", "video/mp4");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeTitle}.mp4"`);
+    res.setHeader("Content-Length", fs.statSync(filePath).size);
+
+    const stream = fs.createReadStream(filePath);
+    stream.pipe(res);
+  } catch (err) {
+    console.error("Download failed:", err);
+    res.status(500).json({ error: "Download failed." });
+  }
+});
+
 app.get("*", (_req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
 app.listen(PORT, () => console.log(`Word2Video AI running at http://localhost:${PORT}`));

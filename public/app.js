@@ -121,7 +121,7 @@ function renderStoryboard(project) {
           style="width:100%;border-radius:12px;background:#000">
         </video>
         <p>
-          <a href="${escapeAttr(project.videoUrl)}"
+          <a href="/api/projects/${encodeURIComponent(project.id)}/download"
              download="${safeName(project.title)}.mp4">
              Download MP4 video
           </a>
@@ -484,7 +484,7 @@ async function loadProjects() {
           Open project
         </button>
         ${p.videoUrl
-          ? `<a href="${escapeAttr(p.videoUrl)}"
+          ? `<a href="/api/projects/${encodeURIComponent(p.id)}/download"
                download="${safeName(p.title)}.mp4">Download MP4</a>`
           : ""}
         <button class="secondary" data-delete="${escapeAttr(p.id)}">
