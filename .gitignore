@@ -5,8 +5,6 @@ temp/
 public/videos/
 public/images/
 public/scene-videos/
-
-package-lock.json is tracked below - do not ignore
 public/app.js.backup
 server-backup.js
 server-before-voice.js
@@ -14,4 +12,3 @@ server.js.backup
 server.js.backup.txt
 test-video.mp4
 data/
-
