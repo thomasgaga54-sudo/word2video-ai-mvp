@@ -24,14 +24,22 @@ function generateVoiceover(text, outputPath) {
   return new Promise(async (resolve, reject) => {
     try {
       const { OpenAI } = require("openai");
-      const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+      const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 60000, maxRetries: 1 });
 
-      const mp3 = await openai.audio.speech.create({
-        model: "tts-1",
-        voice: "onyx",
-        input: text.slice(0, 4096),
-        speed: 0.95,
-      });
+      const speech = await Promise.race([
+        openai.audio.speech.create({
+          model: "tts-1",
+          voice: "onyx",
+          input: text.slice(0, 4096),
+          speed: 0.95,
+        }),
+        new Promise((_, t) => setTimeout(() => t(new Error("Voiceover timed out after 75s")), 75000)),
+      ]);
+
+      const mp3 = await Promise.race([
+        speech,
+        new Promise((_, t) => setTimeout(() => t(new Error("Voiceover download timed out")), 30000)),
+      ]).catch(() => speech);
 
       const buffer = Buffer.from(await mp3.arrayBuffer());
       fs.writeFileSync(outputPath, buffer);
@@ -73,7 +81,9 @@ async function searchPixabayImage(searchTerm) {
     min_width:  "1280",
   });
 
-  const response = await fetch(`https://pixabay.com/api/?${params.toString()}`);
+  const response = await fetch(`https://pixabay.com/api/?${params.toString()}`, {
+    signal: AbortSignal.timeout(15000),
+  });
   if (!response.ok) throw new Error(`Pixabay API error: ${response.status}`);
 
   const data = await response.json();
@@ -95,7 +105,9 @@ async function searchPixabayVideo(searchTerm) {
     safesearch: "true",
   });
 
-  const response = await fetch(`https://pixabay.com/api/videos/?${params.toString()}`);
+  const response = await fetch(`https://pixabay.com/api/videos/?${params.toString()}`, {
+    signal: AbortSignal.timeout(15000),
+  });
 
   if (!response.ok) throw new Error(`Pixabay API error: ${response.status}`);
 
@@ -110,7 +122,7 @@ async function searchPixabayVideo(searchTerm) {
 async function downloadPixabayVideo(videoUrl, filename) {
   fs.mkdirSync(SCENE_VIDEO_DIR, { recursive: true });
 
-  const response = await fetch(videoUrl);
+  const response = await fetch(videoUrl, { signal: AbortSignal.timeout(60000) });
   if (!response.ok) throw new Error(`Video download failed: ${response.status}`);
 
   const buffer = Buffer.from(await response.arrayBuffer());
@@ -231,15 +243,17 @@ function escapeFilterPath(filePath) {
 
 function ffmpegBinary() {
   if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
-  try {
-    const p = require("ffmpeg-static");
-    if (p && fs.existsSync(p)) return p;
-  } catch { /* package not installed */ }
+  // Windows: prefer a real local build — Desktop-synced node_modules exes
+  // can be locked by Defender/sync, which makes spawn fail with EBUSY.
   if (process.platform === "win32") {
     const local =
       "C:\\Users\\EJAIRU\\Downloads\\ffmpeg-9.1-full_build\\ffmpeg-9.1-full_build\\bin\\ffmpeg.exe";
     if (fs.existsSync(local)) return local;
   }
+  try {
+    const p = require("ffmpeg-static");
+    if (p && fs.existsSync(p)) return p;
+  } catch { /* package not installed */ }
   return "ffmpeg";
 }
 
@@ -554,6 +568,7 @@ app.post("/api/projects/:id/render", async (req, res) => {
 
       console.log(`Rendering scene ${i + 1} of ${project.scenes.length}`);
       await runFFmpeg(ffmpegArgs);
+      console.log(`Scene ${i + 1}: base clip done`);
 
       // ── Voiceover ──────────────────────────────────────────────────────────
       const narrationText = narrationForOverlay;
