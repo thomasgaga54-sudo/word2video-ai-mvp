@@ -208,6 +208,8 @@ ${s.videoUrl
       </article>`
     ).join("") +
 
+    existingVideo +
+
     `<div class="story-actions">
       <button class="secondary" id="save-scenes">Save edits</button>
       <button class="secondary" id="download-json">Export storyboard JSON</button>
@@ -219,9 +221,10 @@ ${s.videoUrl
       <label>Social media caption</label>
       <p>${escapeHtml(project.caption)}</p>
       <button class="secondary" id="copy-caption">📋 Copy caption</button>
-    </div>` : "") +
+    </div>` : "");
 
-    existingVideo;
+  const videoResult = board.querySelector(".video-result");
+  if (videoResult) videoResult.scrollIntoView({ behavior: "smooth", block: "center" });
 
   $("#save-scenes").addEventListener("click", saveScenes);
   if (project.caption && $("#copy-caption")) {
@@ -474,6 +477,8 @@ async function generateVideo() {
         currentProject.videoUrl = poll.videoUrl;
         currentProject.status = "video-ready";
         status.textContent = "Your video is ready!";
+        btn.disabled = false;
+        btn.textContent = "🎬 Generate MP4";
         renderStoryboard(currentProject);
         toast("MP4 video generated successfully!");
         return;
