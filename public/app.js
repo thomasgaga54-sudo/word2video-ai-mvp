@@ -451,19 +451,43 @@ async function generateVideo() {
       { method: "POST" }
     );
 
-    const result = await readJSON(response, `Video generation failed (${response.status}). The server may have stopped mid-render; check its console output.`);
-
+    const result = await readJSON(response, `Render could not be started (${response.status}).`);
     if (!response.ok) {
       throw new Error(result.error || "Video generation failed.");
     }
 
-    currentProject.videoUrl = result.videoUrl;
-    currentProject.status = "video-ready";
+    // Render runs in the background on the server; poll until it finishes.
+    const pollUrl =
+      `/api/projects/${encodeURIComponent(currentProject.id)}/render-status`;
+    const maxAttempts = 120; // ~10 minutes
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      await new Promise((r) => setTimeout(r, 5000));
+      let poll;
+      try {
+        const pollResponse = await fetch(pollUrl);
+        poll = await readJSON(pollResponse, `Status check failed (${pollResponse.status}).`);
+      } catch {
+        continue; // transient network dip; keep polling
+      }
 
-    status.textContent = "Your video is ready!";
+      if (poll.status === "video-ready" && poll.videoUrl) {
+        currentProject.videoUrl = poll.videoUrl;
+        currentProject.status = "video-ready";
+        status.textContent = "Your video is ready!";
+        renderStoryboard(currentProject);
+        toast("MP4 video generated successfully!");
+        return;
+      }
 
-    renderStoryboard(currentProject);
-    toast("MP4 video generated successfully!");
+      if (poll.status === "render-failed") {
+        throw new Error(poll.lastRenderError || "Video generation failed on the server.");
+      }
+
+      status.textContent =
+        `Rendering in the background... ${Math.floor((attempt * 5) / 60)}m ${((attempt * 5) % 60)}s elapsed`;
+    }
+
+    throw new Error("Rendering is still running. Wait a moment, then reopen this project — the video will appear when ready.");
 
   } catch (err) {
     status.textContent = "Video generation failed.";

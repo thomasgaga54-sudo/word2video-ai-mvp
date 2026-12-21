@@ -190,6 +190,7 @@ const projectSchema = new mongoose.Schema({
   createdAt: { type: String, default: () => new Date().toISOString() },
   status:    { type: String, default: "storyboard" },
   videoUrl:  String,
+  lastRenderError: String,
 });
 
 const Project = mongoose.model("Project", projectSchema);
@@ -480,15 +481,9 @@ app.post("/api/projects/:id/scenes/:sceneId/generate-video", async (req, res) =>
   }
 });
 
-app.post("/api/projects/:id/render", async (req, res) => {
+async function renderInBackground(project) {
   let jobDir;
   try {
-    const project = await Project.findOne({ id: req.params.id }).lean();
-    if (!project) return res.status(404).json({ error: "Project not found." });
-    if (!Array.isArray(project.scenes) || project.scenes.length === 0) {
-      return res.status(400).json({ error: "This project has no scenes to render." });
-    }
-
     jobDir = path.join(TEMP_DIR, crypto.randomUUID());
     fs.mkdirSync(jobDir, { recursive: true });
 
@@ -703,15 +698,54 @@ app.post("/api/projects/:id/render", async (req, res) => {
     ]);
 
     const videoUrl = `/videos/${outputName}`;
-    await Project.updateOne({ id: project.id }, { $set: { status: "video-ready", videoUrl } });
+    await Project.updateOne({ id: project.id }, { $set: { status: "video-ready", videoUrl, lastRenderError: "" } });
     console.log("Video successfully generated:", videoUrl);
-    res.json({ success: true, videoUrl });
+    return { videoUrl };
 
   } catch (err) {
     console.error("Video generation failed:", err);
-    res.status(500).json({ error: "Video generation failed.", details: err.message });
+    await Project.updateOne(
+      { id: project.id },
+      { $set: { status: "render-failed", lastRenderError: String(err.message || err).slice(0, 500) } }
+    );
   } finally {
     if (jobDir) fs.rmSync(jobDir, { recursive: true, force: true });
+  }
+}
+
+// POST kick off rendering in the background; clients poll render-status
+app.post("/api/projects/:id/render", async (req, res) => {
+  try {
+    const project = await Project.findOne({ id: req.params.id }).lean();
+    if (!project) return res.status(404).json({ error: "Project not found." });
+    if (!Array.isArray(project.scenes) || project.scenes.length === 0) {
+      return res.status(400).json({ error: "This project has no scenes to render." });
+    }
+
+    await Project.updateOne({ id: project.id }, { $set: { status: "rendering", lastRenderError: "" } });
+    renderInBackground(project);
+
+    res.json({ success: true, started: true });
+  } catch (err) {
+    console.error("Render kick-off failed:", err);
+    res.status(500).json({ error: "Render kick-off failed.", details: err.message });
+  }
+});
+
+// GET render state for polling
+app.get("/api/projects/:id/render-status", async (req, res) => {
+  try {
+    const project = await Project.findOne({ id: req.params.id })
+      .select("status videoUrl lastRenderError")
+      .lean();
+    if (!project) return res.status(404).json({ error: "Project not found." });
+    res.json({
+      status: project.status,
+      videoUrl: project.videoUrl || null,
+      lastRenderError: project.lastRenderError || null,
+    });
+  } catch {
+    res.status(500).json({ error: "Status check failed." });
   }
 });
 
