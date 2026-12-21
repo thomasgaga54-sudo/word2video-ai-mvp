@@ -12,3 +12,6 @@ server.js.backup
 server.js.backup.txt
 test-video.mp4
 data/
+srv*.txt
+srv*.pid
+boot-*.txt
