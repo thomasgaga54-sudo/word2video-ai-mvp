@@ -782,4 +782,15 @@ app.get("/api/projects/:id/download", async (req, res) => {
 
 app.get("*", (_req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
-app.listen(PORT, () => console.log(`Word2Video AI running at http://localhost:${PORT}`));
+const server = app.listen(PORT, () => console.log(`Word2Video AI running at http://localhost:${PORT}`));
+
+// Never linger as a deaf zombie: retry a busy port briefly, then die loudly.
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(`Port ${PORT} already in use — another server instance is running.`);
+    console.error("Stop it first (or reuse it) instead of keeping this process alive uselessly.");
+    process.exit(1);
+  }
+  console.error("Listen error:", err);
+  process.exit(1);
+});
