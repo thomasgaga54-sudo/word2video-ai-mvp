@@ -411,8 +411,21 @@ function runFFmpeg(args) {
   });
 }
 
-// ── Middleware ────────────────────────────────────────────────────────────────
-app.use(express.json({ limit: "2mb" }));
+// Read an audio file's playback length by parsing ffmpeg's own probe output.
+function audioDurationSeconds(file) {
+  return new Promise((resolve) => {
+    const p = spawn(ffmpegBinary(), ["-hide_banner", "-i", file], { windowsHide: true });
+    let err = "";
+    p.stderr.on("data", (d) => { err += d.toString(); });
+    p.on("error", () => resolve(0));
+    p.on("close", () => {
+      const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(err);
+      resolve(m ? (+m[1]) * 3600 + (+m[2]) * 60 + parseFloat(m[3]) : 0);
+    });
+  });
+}
+
+// ── Middleware ────────────────────────────────────────────────────────────────app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
 // ── Routes ────────────────────────────────────────────────────────────────────
@@ -615,9 +628,34 @@ async function renderInBackground(project) {
     const backgrounds = ["0x172033","0x20354A","0x263449","0x183B3B","0x302B45","0x243B55"];
 
     for (let i = 0; i < project.scenes.length; i++) {
-      const scene    = project.scenes[i];
-      const duration = Math.max(2, Math.min(15, Number(scene.duration) || 5));
+      const scene = project.scenes[i];
+      const requestedDuration = Math.max(2, Math.min(15, Number(scene.duration) || 5));
       const clipPath = path.join(jobDir, `scene-${i + 1}.mp4`);
+
+      const narrationText = (scene.narration || scene.visual || "").trim();
+      const audioPath     = path.join(jobDir, `audio-${i + 1}.mp3`);
+
+      // Generate the voiceover FIRST so the scene length can follow the speech.
+      let voiceoverReady = false;
+      if (narrationText) {
+        try {
+          await generateVoiceover(narrationText, audioPath);
+          voiceoverReady = fs.existsSync(audioPath) && fs.statSync(audioPath).size > 0;
+        } catch (voiceErr) {
+          console.warn(`Voiceover failed for scene ${i + 1}:`, voiceErr.message);
+        }
+      }
+
+      let duration = requestedDuration;
+      if (voiceoverReady) {
+        const spoken = await audioDurationSeconds(audioPath);
+        if (spoken > 0) {
+          // Extend the scene just past the narration instead of cutting the
+          // voice short or leaving long silent tails.
+          duration = Math.max(requestedDuration, Math.min(Math.ceil(spoken + 0.8), 30));
+          console.log(`Scene ${i + 1}: narration ${spoken.toFixed(1)}s -> scene ${duration}s`);
+        }
+      }
 
       // Write narration to a text file to avoid special-char issues
       const narrationFile = path.join(jobDir, `narration-${i + 1}.txt`);
@@ -664,7 +702,7 @@ async function renderInBackground(project) {
       }
 
       let vf = `scale=${vidW}:${vidH}:force_original_aspect_ratio=increase,crop=${vidW}:${vidH},setsar=1`;
-      const narrationForOverlay = (scene.narration || scene.visual || "").trim();
+      const narrationForOverlay = narrationText;
       if (narrationForOverlay && fontPath) {
         vf += `,drawtext=fontfile='${fontPath}':textfile='${narrationFilePath}':expansion=none:fontcolor=white:fontsize=28:line_spacing=10:x=(w-text_w)/2:y=h-text_h-60:box=1:boxcolor=black@0.6:boxborderw=12`;
       }
@@ -685,35 +723,28 @@ async function renderInBackground(project) {
       await runFFmpeg(ffmpegArgs);
       console.log(`Scene ${i + 1}: base clip done`);
 
-      // ── Voiceover ──────────────────────────────────────────────────────────
-      const narrationText = narrationForOverlay;
-      const silentClip    = clipPath;
-      const audioPath     = path.join(jobDir, `audio-${i + 1}.mp3`);
-      const mixedClip     = path.join(jobDir, `mixed-${i + 1}.mp4`);
+      // ── Attach audio ────────────────────────────────────────────────────────
+      const silentClip = clipPath;
+      const mixedClip  = path.join(jobDir, `mixed-${i + 1}.mp4`);
 
       let finalClip = null;
 
-      if (narrationText) {
+      if (voiceoverReady) {
         try {
-          await generateVoiceover(narrationText, audioPath);
-
-          if (fs.existsSync(audioPath) && fs.statSync(audioPath).size > 0) {
-            // Mux video + voiceover; normalize audio so all clips match
-            await runFFmpeg([
-              "-y",
-              "-i", silentClip,
-              "-i", audioPath,
-              "-map", "0:v:0", "-map", "1:a:0",
-              "-c:v", "copy",
-              "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
-              "-t", String(duration),
-              mixedClip,
-            ]);
-            finalClip = mixedClip;
-            console.log(`Voiceover added to scene ${i + 1}`);
-          }
-        } catch (voiceErr) {
-          console.warn(`Voiceover failed for scene ${i + 1}:`, voiceErr.message);
+          await runFFmpeg([
+            "-y",
+            "-i", silentClip,
+            "-i", audioPath,
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+            "-t", String(duration),
+            mixedClip,
+          ]);
+          finalClip = mixedClip;
+          console.log(`Voiceover added to scene ${i + 1}`);
+        } catch (muxErr) {
+          console.warn(`Voiceover mux failed for scene ${i + 1}:`, muxErr.message);
         }
       }
 
