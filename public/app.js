@@ -150,7 +150,7 @@ function renderStoryboard(project) {
     `<div class="panel-heading">
       <div>
         <h2>${escapeHtml(project.title)}</h2>
-        <p>${project.scenes.length} scenes · ${project.format === "portrait" ? "9:16 Portrait" : "16:9 Landscape"}</p>
+        <p>${project.scenes.length} ${project.scenes.length === 1 ? "scene" : "scenes"} · ${project.format === "portrait" ? "9:16 Portrait" : "16:9 Landscape"}</p>
       </div>
     </div>` +
 
@@ -201,9 +201,9 @@ ${s.videoUrl
 
           <label>Duration (seconds)</label>
           <input aria-label="Duration"
-            type="number" min="2" max="15"
+            type="number" min="2" max="60"
             data-field="duration"
-            value="${Number(s.duration) || 5}">
+            value="${Number(s.duration) || 15}">
         </div>
       </article>`
     ).join("") +
@@ -367,8 +367,8 @@ function syncSceneInputs() {
 
       if (field === "duration") {
         scene.duration = Math.min(
-          15,
-          Math.max(2, Number(inp.value) || 5)
+          60,
+          Math.max(2, Number(inp.value) || 15)
         );
       } else {
         scene[field] = inp.value;

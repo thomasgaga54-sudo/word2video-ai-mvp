@@ -20,11 +20,11 @@ const VideoPlan = z.object({
 
       visual: z.string(),
 
-      duration: z.number().int().min(2).max(15)
+      duration: z.number().int().min(2).max(60)
 
     })
 
-  ).min(3).max(8)
+  ).length(1)
 
 });
 
@@ -40,25 +40,23 @@ const videoAgent = new Agent({
 
     You are a professional AI video scriptwriter.
 
-    Your job is to turn a user's topic into a video storyboard.
+    Your job is to turn a user's topic into a single-scene video plan.
 
     Rules:
 
     1. Create a clear and engaging video title.
 
-    2. Create between 3 and 8 scenes.
+    2. Produce EXACTLY ONE scene — never split the topic into multiple scenes.
 
-    3. Give every scene a narration.
+    3. Put the complete narration for the whole video in that one scene's narration field.
 
-    4. Give every scene a detailed visual description.
+    4. Write one detailed visual description for that scene.
 
-    5. Set each scene duration between 2 and 15 seconds.
+    5. Set the scene duration to fit the full narration (between 2 and 60 seconds).
 
-    6. Make the scenes flow naturally.
+    6. Keep the content relevant to the user's topic.
 
-    7. Keep the content relevant to the user's topic.
-
-    8. Do not include explanations outside the requested structure.
+    7. Do not include explanations outside the requested structure.
 
   `,
 

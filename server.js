@@ -312,27 +312,16 @@ const projectSchema = new mongoose.Schema({
 const Project = mongoose.model("Project", projectSchema);
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-function splitIntoScenes(text, mode) {
+function splitIntoScenes(text, _mode) {
+  // Single-scene mode: the whole input becomes one narration/visual pair.
   const clean = text.trim();
   if (!clean) return [];
-  let parts = clean.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
-  if (parts.length === 1 && parts[0].length > 220) {
-    parts = parts[0].match(/.{1,180}(?:\s|$)/g) || [parts[0]];
-  }
-  if (mode === "prompt" && parts.length < 3) {
-    const prompt = clean.replace(/[.!?]+$/, "");
-    parts = [
-      `Opening: Establish the setting for ${prompt}.`,
-      `Main scene: Show the key action — ${prompt}.`,
-      `Closing: End with a memorable visual that reinforces ${prompt}.`,
-    ];
-  }
-  return parts.slice(0, 20).map((line, i) => ({
-    id:        `${Date.now()}-${i}`,
-    narration: line,
-    visual:    `Visualize: ${line}`,
-    duration:  5,
-  }));
+  return [{
+    id:        `${Date.now()}-0`,
+    narration: clean,
+    visual:    clean.replace(/^visualize:\s*/i, ""),
+    duration:  15,
+  }];
 }
 
 function wrapText(value, maxLength = 55) {
@@ -459,7 +448,7 @@ app.post("/api/projects", async (req, res) => {
           title:     s.title || "",
           narration: s.narration,
           visual:    s.visual,
-          duration:  Math.max(2, Math.min(15, s.duration || 5)),
+          duration:  Math.max(2, Math.min(60, s.duration || 15)),
         }));
       } catch (agentErr) {
         console.warn("AI agent failed, falling back:", agentErr.message);
@@ -629,7 +618,7 @@ async function renderInBackground(project) {
 
     for (let i = 0; i < project.scenes.length; i++) {
       const scene = project.scenes[i];
-      const requestedDuration = Math.max(2, Math.min(15, Number(scene.duration) || 5));
+      const requestedDuration = Math.max(2, Math.min(60, Number(scene.duration) || 15));
       const clipPath = path.join(jobDir, `scene-${i + 1}.mp4`);
 
       const narrationText = (scene.narration || scene.visual || "").trim();
@@ -652,7 +641,7 @@ async function renderInBackground(project) {
         if (spoken > 0) {
           // Extend the scene just past the narration instead of cutting the
           // voice short or leaving long silent tails.
-          duration = Math.max(requestedDuration, Math.min(Math.ceil(spoken + 0.8), 30));
+          duration = Math.max(requestedDuration, Math.min(Math.ceil(spoken + 0.8), 60));
           console.log(`Scene ${i + 1}: narration ${spoken.toFixed(1)}s -> scene ${duration}s`);
         }
       }

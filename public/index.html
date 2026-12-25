@@ -47,7 +47,7 @@
           </div>
           <label for="video-input" id="input-label">Describe the video you want to create</label>
           <textarea id="video-input" rows="8" placeholder="A hopeful short film about a young person planting trees in a Nigerian community..."></textarea>
-          <div class="input-footer"><span id="char-count">0 characters</span><span>Up to 20 starter scenes</span></div>
+          <div class="input-footer"><span id="char-count">0 characters</span><span>Single-scene video</span></div>
           <div class="brand-banner">
             <div class="brand-icon">🌍</div>
             <h2>GROW GREEN. LIVE GREEN.</h2>
@@ -75,7 +75,7 @@
     </section>
   </main>
   <div id="toast" class="toast" role="status"></div>
-  <script src="/app.js?v=9"></script>
+  <script src="/app.js?v=10"></script>
   <script>
     if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "localhost") {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
