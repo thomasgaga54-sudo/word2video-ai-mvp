@@ -66,19 +66,66 @@ fs.mkdirSync(IMAGE_DIR,       { recursive: true });
 fs.mkdirSync(TEMP_DIR,        { recursive: true });
 
 // ── Pixabay ───────────────────────────────────────────────────────────────────
-async function searchPixabayImage(searchTerm) {
+const PIXABAY_STOPWORDS = new Set([
+  "a","an","the","and","or","of","in","on","at","to","with","wearing","while",
+  "into","onto","over","under","up","down","his","her","their","its","this",
+  "that","these","those","is","are","was","were","be","being","been","as",
+  "for","from","by","he","she","they","it","then","than","so","very","new",
+  "freshly","carefully","slowly","gently","begins","scene","shot","close",
+  "video","clip","footage","man","woman","person","young","old","adult",
+]);
+
+function sceneTokens(scene) {
+  const text = [scene.visual, scene.title, scene.narration]
+    .filter(Boolean).join(" ");
+  const counts = new Map();
+  for (const raw of text.toLowerCase().split(/[^a-z0-9]+/)) {
+    const w = raw.trim();
+    if (w.length < 3 || PIXABAY_STOPWORDS.has(w)) continue;
+    // Prefer words from the visual description by double-weighting them.
+    const weight = (scene.visual || "").toLowerCase().includes(w) ? 2 : 1;
+    counts.set(w, (counts.get(w) || 0) + weight);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([w]) => w);
+}
+
+function scoreHit(hit, tokens) {
+  const haystack = [hit.tags, hit.title, hit.description]
+    .filter(Boolean).join(" ").toLowerCase();
+  if (!haystack) return 0;
+  let score = 0;
+  for (const t of tokens) {
+    if (haystack.includes(t)) score += tokens.indexOf(t) === 0 ? 3 : 2;
+  }
+  return score;
+}
+
+function pickBestHit(hits, tokens) {
+  let best = null;
+  let bestScore = 0;
+  for (const hit of hits) {
+    const s = scoreHit(hit, tokens);
+    if (s > bestScore) { best = hit; bestScore = s; }
+  }
+  return best; // null when nothing actually matches the scene
+}
+
+async function searchPixabayImage(tokens, orientation) {
   if (!process.env.PIXABAY_API_KEY) {
     throw new Error("PIXABAY_API_KEY is not configured.");
   }
 
   const params = new URLSearchParams({
     key:        process.env.PIXABAY_API_KEY,
-    q:          searchTerm,
+    q:          tokens.join(" "),
     image_type: "photo",
-    orientation:"horizontal",
-    per_page:   "10",
+    orientation: orientation === "portrait" ? "vertical" : "horizontal",
+    per_page:   "20",
     safesearch: "true",
-    min_width:  "1280",
+    min_width:  orientation === "portrait" ? "720" : "1280",
   });
 
   const response = await fetch(`https://pixabay.com/api/?${params.toString()}`, {
@@ -89,21 +136,41 @@ async function searchPixabayImage(searchTerm) {
   const data = await response.json();
   if (!data.hits || data.hits.length === 0) return null;
 
-  return data.hits[0].largeImageURL || data.hits[0].webformatURL || null;
+  const best = pickBestHit(data.hits, tokens);
+  return best ? (best.largeImageURL || best.webformatURL) : null;
 }
 
-async function searchPixabayVideo(searchTerm) {
+const PIXABAY_CATEGORIES = [
+  "nature","backgrounds","people","animals","food","buildings","science",
+  "transportation","sports","travel","places","industry","textures",
+];
+
+function pixabayCategoryFor(tokens) {
+  const text = tokens.join(" ");
+  for (const c of PIXABAY_CATEGORIES) {
+    if (text.includes(c)) return c;
+  }
+  if (/(farm|field|garden|tree|plant|forest|grass|soil|seed)/.test(text)) return "nature";
+  if (/(cook|kitchen|meal|vegetable|tomato|onion|pepper)/.test(text)) return "food";
+  if (/(city|street|building|home|house|office)/.test(text)) return "buildings";
+  return null;
+}
+
+async function searchPixabayVideo(tokens, orientation) {
   if (!process.env.PIXABAY_API_KEY) {
     throw new Error("Pixabay API key is missing.");
   }
 
   const params = new URLSearchParams({
     key:        process.env.PIXABAY_API_KEY,
-    q:          searchTerm,
+    q:          tokens.join(" "),
     video_type: "film",
-    per_page:   "10",
+    per_page:   "20",
     safesearch: "true",
+    orientation: orientation === "portrait" ? "vertical" : "horizontal",
   });
+  const category = pixabayCategoryFor(tokens);
+  if (category) params.set("category", category);
 
   const response = await fetch(`https://pixabay.com/api/videos/?${params.toString()}`, {
     signal: AbortSignal.timeout(15000),
@@ -115,7 +182,10 @@ async function searchPixabayVideo(searchTerm) {
 
   if (!data.hits || data.hits.length === 0) return null;
 
-  const video = data.hits[0].videos;
+  const best = pickBestHit(data.hits, tokens);
+  if (!best || !best.videos) return null;
+
+  const video = best.videos;
   return video.medium?.url || video.small?.url || video.large?.url || null;
 }
 
@@ -419,12 +489,15 @@ app.post("/api/projects/:id/scenes/:sceneId/generate-image", async (req, res) =>
       return res.status(400).json({ error: "Scene needs a visual description." });
     }
 
-    const searchTerm = [scene.title, scene.visual, scene.narration]
-      .filter(Boolean).join(" ").slice(0, 100);
+    const tokens = sceneTokens(scene);
+    if (!tokens.length) {
+      return res.status(400).json({ error: "Scene needs a visual description." });
+    }
+    console.log(`Searching Pixabay image for: [${tokens.join(", ")}]`);
 
-    const imageUrl = await searchPixabayImage(searchTerm);
+    const imageUrl = await searchPixabayImage(tokens, project.format);
     if (!imageUrl) {
-      return res.status(404).json({ error: "No matching image found on Pixabay. Try editing the visual description." });
+      return res.status(404).json({ error: "No relevant image found for this scene. Try editing the visual description with concrete nouns (e.g. 'farmer digging soil field')." });
     }
 
     const imageResponse = await fetch(imageUrl);
@@ -512,16 +585,17 @@ async function renderInBackground(project) {
 
       if (!sceneVideoPath || !fs.existsSync(sceneVideoPath)) {
         try {
-          const searchTerm = [scene.title, scene.visual, scene.narration]
-            .filter(Boolean).join(" ").slice(0, 100);
-          console.log(`Searching Pixabay for: ${searchTerm}`);
-          const pixabayUrl = await searchPixabayVideo(searchTerm);
+          const tokens = sceneTokens(scene);
+          console.log(`Searching Pixabay video for: [${tokens.join(", ")}]`);
+          const pixabayUrl = tokens.length
+            ? await searchPixabayVideo(tokens, project.format)
+            : null;
           if (pixabayUrl) {
             const filename = `pixabay-${crypto.randomUUID()}.mp4`;
             sceneVideoPath = await downloadPixabayVideo(pixabayUrl, filename);
             console.log(`Pixabay footage downloaded: ${filename}`);
           } else {
-            console.log(`No Pixabay footage found for scene ${i + 1}`);
+            console.log(`No relevant Pixabay footage for scene ${i + 1}; using image/color background`);
             sceneVideoPath = null;
           }
         } catch (pixabayErr) {
