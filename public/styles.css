@@ -29,3 +29,45 @@
   .primary:hover,.nav:hover{filter:none}
   button{-webkit-tap-highlight-color:transparent}
 }
+
+/* Green Earth Initiative - Social Caption Branding */
+.brand-banner {
+  background: linear-gradient(135deg, #123d2b, #247447);
+  color: #ffffff;
+  text-align: center;
+  padding: 28px 18px;
+  margin: 18px 0;
+  border-radius: 14px;
+  border: 1px solid #65a879;
+  box-shadow: 0 5px 18px rgba(18, 61, 43, 0.2);
+}
+
+.brand-icon {
+  font-size: 42px;
+  margin-bottom: 10px;
+}
+
+.brand-banner h2 {
+  font-size: 23px;
+  font-weight: 800;
+  margin: 8px 0;
+  letter-spacing: 1px;
+}
+
+.brand-banner h3 {
+  color: #c5f3a5;
+  font-size: 15px;
+  margin: 12px 0;
+}
+
+.brand-name {
+  font-weight: 800;
+  letter-spacing: 2px;
+  margin-top: 18px;
+}
+
+.brand-banner p {
+  font-size: 13px;
+  color: #e0f2e5;
+  margin: 10px 0 0;
+}
