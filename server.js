@@ -73,11 +73,15 @@ const PIXABAY_STOPWORDS = new Set([
   "for","from","by","he","she","they","it","then","than","so","very","new",
   "freshly","carefully","slowly","gently","begins","scene","shot","close",
   "video","clip","footage","man","woman","person","young","old","adult",
+  "visualize","depicts","showing","shows","show","another","other","next",
+  "after","before","finally","once","again","professional","cinematic",
+  "photography","photorealistic","widescreen","composition","camera","motion",
 ]);
 
 function sceneTokens(scene) {
   const text = [scene.visual, scene.title, scene.narration]
-    .filter(Boolean).join(" ");
+    .filter(Boolean).join(" ")
+    .replace(/^visualize:\s*/i, "");
   const counts = new Map();
   for (const raw of text.toLowerCase().split(/[^a-z0-9]+/)) {
     const w = raw.trim();
@@ -110,34 +114,58 @@ function pickBestHit(hits, tokens) {
     const s = scoreHit(hit, tokens);
     if (s > bestScore) { best = hit; bestScore = s; }
   }
-  return best; // null when nothing actually matches the scene
+  return best ? { hit: best, score: bestScore } : null;
 }
+
+const MIN_RELEVANCE_SCORE = 3;
 
 async function searchPixabayImage(tokens, orientation) {
   if (!process.env.PIXABAY_API_KEY) {
     throw new Error("PIXABAY_API_KEY is not configured.");
   }
 
-  const params = new URLSearchParams({
-    key:        process.env.PIXABAY_API_KEY,
-    q:          tokens.join(" "),
-    image_type: "photo",
-    orientation: orientation === "portrait" ? "vertical" : "horizontal",
-    per_page:   "20",
-    safesearch: "true",
-    min_width:  orientation === "portrait" ? "720" : "1280",
-  });
+  // Widen progressively: strict AND-ed keywords first, then broader queries.
+  const attempts = [...new Set([tokens.slice(0, 5), tokens.slice(0, 3), tokens.slice(0, 2)])]
+    .filter((q) => q.length > 0);
 
-  const response = await fetch(`https://pixabay.com/api/?${params.toString()}`, {
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error(`Pixabay API error: ${response.status}`);
+  const seen = new Set();
+  let best = null;
 
-  const data = await response.json();
-  if (!data.hits || data.hits.length === 0) return null;
+  for (const q of attempts) {
+    const params = new URLSearchParams({
+      key:         process.env.PIXABAY_API_KEY,
+      q:           q.join(" "),
+      image_type:  "photo",
+      orientation: orientation === "portrait" ? "vertical" : "horizontal",
+      per_page:    "20",
+      safesearch:  "true",
+      min_width:   orientation === "portrait" ? "720" : "1280",
+    });
 
-  const best = pickBestHit(data.hits, tokens);
-  return best ? (best.largeImageURL || best.webformatURL) : null;
+    const response = await fetch(`https://pixabay.com/api/?${params.toString()}`, {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(`Pixabay API error: ${response.status}`);
+
+    const data = await response.json();
+    for (const hit of data.hits || []) {
+      const key = hit.id ?? hit.pageURL;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const candidate = pickBestHit([hit], tokens);
+      if (!best || (candidate && candidate.score > best.score)) {
+        if (candidate) best = { hit, score: candidate.score };
+      }
+    }
+
+    if (best && best.score >= MIN_RELEVANCE_SCORE) break; // strong match found
+  }
+
+  if (!best || best.score < MIN_RELEVANCE_SCORE) return null;
+
+  console.log(`Pixabay image matched (score ${best.score}):`,
+    String(best.hit.tags || best.hit.pageURL || "").slice(0, 120));
+  return best.hit.largeImageURL || best.hit.webformatURL || null;
 }
 
 const PIXABAY_CATEGORIES = [
@@ -161,31 +189,49 @@ async function searchPixabayVideo(tokens, orientation) {
     throw new Error("Pixabay API key is missing.");
   }
 
-  const params = new URLSearchParams({
-    key:        process.env.PIXABAY_API_KEY,
-    q:          tokens.join(" "),
-    video_type: "film",
-    per_page:   "20",
-    safesearch: "true",
-    orientation: orientation === "portrait" ? "vertical" : "horizontal",
-  });
-  const category = pixabayCategoryFor(tokens);
-  if (category) params.set("category", category);
+  const attempts = [...new Set([tokens.slice(0, 5), tokens.slice(0, 3), tokens.slice(0, 2)])]
+    .filter((q) => q.length > 0);
 
-  const response = await fetch(`https://pixabay.com/api/videos/?${params.toString()}`, {
-    signal: AbortSignal.timeout(15000),
-  });
+  const seen = new Set();
+  let best = null;
 
-  if (!response.ok) throw new Error(`Pixabay API error: ${response.status}`);
+  for (const q of attempts) {
+    const params = new URLSearchParams({
+      key:         process.env.PIXABAY_API_KEY,
+      q:           q.join(" "),
+      video_type:  "film",
+      per_page:    "20",
+      safesearch:  "true",
+      orientation: orientation === "portrait" ? "vertical" : "horizontal",
+    });
+    const category = pixabayCategoryFor(tokens);
+    if (category) params.set("category", category);
 
-  const data = await response.json();
+    const response = await fetch(`https://pixabay.com/api/videos/?${params.toString()}`, {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(`Pixabay API error: ${response.status}`);
 
-  if (!data.hits || data.hits.length === 0) return null;
+    const data = await response.json();
+    for (const hit of data.hits || []) {
+      const key = hit.id ?? hit.pageURL;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const candidate = pickBestHit([hit], tokens);
+      if (!best || (candidate && candidate.score > best.score)) {
+        if (candidate) best = { hit, score: candidate.score };
+      }
+    }
 
-  const best = pickBestHit(data.hits, tokens);
-  if (!best || !best.videos) return null;
+    if (best && best.score >= MIN_RELEVANCE_SCORE) break;
+  }
 
-  const video = best.videos;
+  if (!best || best.score < MIN_RELEVANCE_SCORE || !best.hit.videos) return null;
+
+  console.log(`Pixabay video matched (score ${best.score}):`,
+    String(best.hit.tags || best.hit.pageURL || "").slice(0, 120));
+
+  const video = best.hit.videos;
   return video.medium?.url || video.small?.url || video.large?.url || null;
 }
 
