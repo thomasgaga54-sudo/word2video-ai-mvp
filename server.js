@@ -414,11 +414,12 @@ function audioDurationSeconds(file) {
   });
 }
 
-// ── Middleware ────────────────────────────────────────────────────────────────app.use(express.json({ limit: "2mb" }));
+// ── Middleware ────────────────────────────────────────────────────────────────
+app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
 // ── Routes ────────────────────────────────────────────────────────────────────
-app.get("/api/health", (_req, res) => res.json({ status: "ok", name: "Word2Video AI", version: "1.1" }));
+app.get("/api/health", (_req, res) => res.json({ status: "ok", name: "Word2Video AI", version: "1.2-single-scene" }));
 
 app.get("/api/projects", async (_req, res) => {
   try {
@@ -443,13 +444,33 @@ app.post("/api/projects", async (req, res) => {
         const { createVideoPlan } = await import("./agent.mjs");
         const plan = await createVideoPlan(input.trim());
         projectTitle = title || plan.title || projectTitle;
-        scenes = plan.scenes.map((s, i) => ({
-          id:        `${Date.now()}-${i}`,
-          title:     s.title || "",
-          narration: s.narration,
-          visual:    s.visual,
-          duration:  Math.max(2, Math.min(60, s.duration || 15)),
-        }));
+
+        const planScenes = Array.isArray(plan.scenes) && plan.scenes.length
+          ? plan.scenes
+          : [{ narration: input.trim(), visual: input.trim(), duration: 15 }];
+
+        // Enforce single-scene output regardless of what the model returns:
+        // merge every planned narration into one scene.
+        const mergedNarration = planScenes
+          .map(s => String(s.narration || "").trim())
+          .filter(Boolean)
+          .join(" ");
+        const mergedVisual = planScenes
+          .map(s => String(s.visual || "").trim())
+          .filter(Boolean)
+          .join(" ");
+        const totalDuration = planScenes.reduce(
+          (sum, s) => sum + (Number(s.duration) || 0), 0
+        );
+
+        scenes = [{
+          id:        `${Date.now()}-0`,
+          title:     planScenes[0].title || "",
+          narration: mergedNarration || input.trim(),
+          visual:    mergedVisual || input.trim(),
+          duration:  Math.max(2, Math.min(60, Math.ceil(totalDuration || 15))),
+        }];
+        console.log(`Agent returned ${planScenes.length} scene(s); merged into 1.`);
       } catch (agentErr) {
         console.warn("AI agent failed, falling back:", agentErr.message);
         scenes = splitIntoScenes(input, mode);
